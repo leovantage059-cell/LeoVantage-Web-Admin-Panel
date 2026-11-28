@@ -2,21 +2,131 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper: Verify if request is from an authorized admin account
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Public CMS Collections (read-gated by status/visibility; admin writes):
+    //   - projects/{projectId}: status == 'Published' for public read
+    //   - services/{serviceId}: status == 'Published' && visibility == true for public read
+    //   - pricing_packages/{packageId}: status == 'Published' for public read
+    //   - team_members/{memberId}: status == 'Published' && visibility == true for public read
+    //   - reviews/{reviewId}: status == 'Published' for public read
+    //   - faqs/{faqId}: status == 'Published' for public read
+    //   - process_steps/{stepId}: status == 'Published' for public read
+    //   - site_hero/{heroDoc}: visibility == true for public read
+    //   - site_settings/{settingDoc}: only 'general' doc is public read; others admin-only
+    //
+    // Public Lead Submission Collection:
+    //   - inquiries/{inquiryId}: public create only (strict schema & size limits);
+    //     read/update/delete strictly restricted to admins.
+    //     Required on create: name (string 2..100), email (string <= 120),
+    //       service (string 2..100), status == 'New', createdAt (timestamp).
+    //     Optional on create: phone (string <= 30), budget (string <= 80),
+    //       timeline (string <= 80), message (string <= 2500),
+    //       submittedAt (string <= 40), source (string <= 80).
+    //
+    // Internal CRM / Operations / Auth Collections (admin-only):
+    //   - clients, delivery_projects, documents, notes, call_records,
+    //     invoices, expenses, tasks, social_posts, content_items
+    //   - admin_users/{userId}: self-read for authenticated user or admin; write admin-only
+    //   - admin_allowlist/{email}: verified self-email read or admin; write admin-only
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Verify request has a valid authenticated user context
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null && request.auth.uid != null;
     }
 
+    // Verify the token includes a verified string email claim
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+        'email' in request.auth.token &&
+        request.auth.token.email != null &&
+        request.auth.token.email is string &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    // Verify if request is from an authorized admin account
+    // Email-based trust (super-admins, @leovantage.com, admin_allowlist) strictly requires email_verified == true
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.admin == true ||
-        request.auth.token.email == 'gulesh788@gmail.com' ||
-        request.auth.token.email == 'leovantage059@gmail.com' ||
-        request.auth.token.email.matches('.*@leovantage\\.com$') ||
-        exists(/databases/$(database)/documents/admin_users/$(request.auth.uid)) ||
-        (request.auth.token.email != null && exists(/databases/$(database)/documents/admin_allowlist/$(request.auth.token.email)))
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        (hasVerifiedEmail() && (
+          request.auth.token.email.lower() == 'gulesh788@gmail.com' ||
+          request.auth.token.email.lower() == 'leovantage059@gmail.com' ||
+          request.auth.token.email.lower().matches('^[^@\\s]+@leovantage\\.com$') ||
+          exists(/databases/$(database)/documents/admin_allowlist/$(request.auth.token.email.lower()))
+        )) ||
+        exists(/databases/$(database)/documents/admin_users/$(request.auth.uid))
       );
     }
+
+    // Validate an optional string field within inclusive length bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || (
+        data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Strict schema, type, length, and privilege-field validation for public inquiry creation
+    function isValidInquiryCreate(data) {
+      return data.keys().hasOnly([
+          'name',
+          'email',
+          'phone',
+          'service',
+          'budget',
+          'timeline',
+          'message',
+          'status',
+          'createdAt',
+          'submittedAt',
+          'source'
+        ]) &&
+        data.keys().hasAll([
+          'name',
+          'email',
+          'service',
+          'status',
+          'createdAt'
+        ]) &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 100 &&
+        data.email is string &&
+        data.email.size() <= 120 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.service is string &&
+        data.service.size() >= 2 &&
+        data.service.size() <= 100 &&
+        data.status == 'New' &&
+        data.createdAt is timestamp &&
+        isValidOptionalString(data, 'phone', 0, 30) &&
+        isValidOptionalString(data, 'budget', 0, 80) &&
+        isValidOptionalString(data, 'timeline', 0, 80) &&
+        isValidOptionalString(data, 'message', 0, 2500) &&
+        isValidOptionalString(data, 'submittedAt', 0, 40) &&
+        isValidOptionalString(data, 'source', 0, 80) &&
+        !('notes' in data) &&
+        !('internalNotes' in data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
 
     // Public readable content: only 'Published' status visible to visitors; full access to admins
     match /projects/{projectId} {
@@ -60,22 +170,17 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // Only the public 'general' settings document is readable without admin privileges
     match /site_settings/{settingDoc} {
-      allow read: if true;
+      allow read: if settingDoc == 'general' || isAdmin();
       allow create, update, delete: if isAdmin();
     }
 
     // Contact Inquiries: Visitors can submit (create) with strict validation; reading/editing restricted to Admins
     match /inquiries/{inquiryId} {
       allow read, update, delete: if isAdmin();
-      allow create: if request.resource.data.name is string &&
-                       request.resource.data.name.size() >= 2 &&
-                       request.resource.data.name.size() <= 100 &&
-                       request.resource.data.email is string &&
-                       request.resource.data.email.matches('^[^@]+@[^@]+\\.[^@]+$') &&
-                       request.resource.data.service is string &&
-                       request.resource.data.status == 'New' &&
-                       (!('notes' in request.resource.data) || request.resource.data.notes.size() == 0);
+      allow create: if request.resource.data.status == 'New' &&
+                       isValidInquiryCreate(request.resource.data);
     }
 
     // Internal Agency Business Collections (Strictly Admins only)
@@ -124,8 +229,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Prevent admin enumeration: non-admins may only read their own verified email doc
     match /admin_allowlist/{email} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        (hasVerifiedEmail() && request.auth.token.email.lower() == email) ||
+        isAdmin()
+      );
       allow write: if isAdmin();
     }
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useAuth, AUTHORIZED_SUPER_ADMINS } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import Logo from '../components/Logo';
 import { ShieldCheck, AlertCircle, ArrowRight, Sun, Moon } from 'lucide-react';
@@ -16,7 +16,6 @@ export default function LoginView() {
     try {
       await loginWithGoogle();
     } catch (err) {
-      console.error('Google Sign-In Error:', err);
       if (err.code !== 'auth/popup-closed-by-user') {
         setLocalError(err.message || 'Google sign-in was cancelled or encountered an error.');
       }
@@ -118,7 +117,7 @@ export default function LoginView() {
           </button>
         </div>
 
-        {/* Authorized Accounts Box */}
+        {/* Security Notice (Does not expose admin email addresses publicly) */}
         <div
           style={{
             marginTop: '24px',
@@ -136,49 +135,25 @@ export default function LoginView() {
               letterSpacing: '0.06em',
               color: 'var(--text-secondary)',
               fontWeight: 700,
-              marginBottom: '10px',
+              marginBottom: '6px',
               display: 'flex',
               alignItems: 'center',
               gap: '6px'
             }}
           >
             <ShieldCheck size={14} color="var(--brand-lime)" />
-            <span>Authorized Studio Accounts</span>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {AUTHORIZED_SUPER_ADMINS.map((email) => (
-              <div
-                key={email}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  background: 'var(--bg-card)',
-                  padding: '7px 10px',
-                  borderRadius: 'var(--radius-xs)',
-                  border: '1px solid var(--border-subtle)'
-                }}
-              >
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-main)', fontFamily: 'monospace' }}>
-                  {email}
-                </span>
-                <span className="badge badge-published" style={{ fontSize: '0.68rem', padding: '1px 7px' }}>
-                  Super Admin
-                </span>
-              </div>
-            ))}
+            <span>Verified Studio Access Only</span>
           </div>
 
           <p
             style={{
-              margin: '10px 0 0 0',
-              fontSize: '0.72rem',
+              margin: 0,
+              fontSize: '0.76rem',
               color: 'var(--text-muted)',
-              lineHeight: '1.4'
+              lineHeight: '1.5'
             }}
           >
-            Only designated studio Google accounts have verified cryptographic access to studio records, financials, and CRM data.
+            Access is restricted to verified LeoVantage administrator Google accounts enforced by Firebase Authentication and Cloud Security Rules.
           </p>
         </div>
       </div>

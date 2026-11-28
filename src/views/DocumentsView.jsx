@@ -210,7 +210,7 @@ export default function DocumentsView({ documents = [], clients = [], showToast 
                     <td>{formatDate(docRecord.createdAt)}</td>
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '6px' }}>
-                        {docRecord.downloadUrl && (
+                        {/^https?:\/\//i.test(docRecord.downloadUrl || '') && (
                           <a
                             href={docRecord.downloadUrl}
                             target="_blank"

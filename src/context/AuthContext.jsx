@@ -1,17 +1,23 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  signInWithPopup, 
-  GoogleAuthProvider, 
-  signOut, 
-  onAuthStateChanged 
+import {
+  signInWithPopup,
+  GoogleAuthProvider,
+  signOut,
+  onAuthStateChanged,
+  getIdTokenResult
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import { auth, db, isFirebaseConfigured } from '../firebase';
 
-export const AUTHORIZED_SUPER_ADMINS = [
-  'gulesh788@gmail.com',
-  'leovantage059@gmail.com'
-];
+const ENV_ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAILS || '')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+const ENV_ADMIN_DOMAIN = (import.meta.env.VITE_ADMIN_DOMAIN || '')
+  .trim()
+  .toLowerCase()
+  .replace(/^@/, '');
 
 const AuthContext = createContext(null);
 
@@ -23,26 +29,38 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState(null);
 
   const checkAdminStatus = async (user) => {
-    if (!user) {
+    if (!user || !auth || !db) {
       setIsAdmin(false);
       setAdminProfile(null);
       return false;
     }
 
     const email = (user.email || '').toLowerCase().trim();
+    if (!email || !user.emailVerified) {
+      setIsAdmin(false);
+      setAdminProfile(null);
+      setAuthError('Access Denied: A verified Google account email is required.');
+      await signOut(auth).catch(() => {});
+      return false;
+    }
 
-    // 1. Primary check: Explicitly authorized studio Google accounts
-    if (AUTHORIZED_SUPER_ADMINS.includes(email) || email.endsWith('@leovantage.com')) {
-      const defaultName = email.includes('gulesh') 
-        ? 'Gulesh Patel' 
-        : email.includes('leovantage') 
-          ? 'LeoVantage Studio' 
-          : 'Studio Admin';
+    let hasAdminClaim = false;
+    try {
+      const tokenResult = await getIdTokenResult(user);
+      hasAdminClaim = tokenResult?.claims?.admin === true;
+    } catch {
+      hasAdminClaim = false;
+    }
 
+    const isEnvSuperAdmin =
+      ENV_ADMIN_EMAILS.includes(email) ||
+      (Boolean(ENV_ADMIN_DOMAIN) && email.endsWith(`@${ENV_ADMIN_DOMAIN}`));
+
+    if (hasAdminClaim || isEnvSuperAdmin) {
       const profile = {
         uid: user.uid,
-        email: email,
-        displayName: user.displayName || defaultName,
+        email,
+        displayName: user.displayName || 'Studio Admin',
         photoURL: user.photoURL || null,
         role: 'Super Admin'
       };
@@ -51,32 +69,50 @@ export function AuthProvider({ children }) {
       setAdminProfile(profile);
       setAuthError(null);
 
-      // Best-effort sync to Firestore admin_users document
       try {
-        await setDoc(doc(db, 'admin_users', user.uid), {
-          name: profile.displayName,
-          email: profile.email,
-          role: 'Super Admin',
-          photoURL: profile.photoURL,
-          lastLogin: serverTimestamp()
-        }, { merge: true });
-      } catch (err) {
-        // Silently continue if rules are being deployed
+        await setDoc(
+          doc(db, 'admin_users', user.uid),
+          {
+            name: profile.displayName,
+            email: profile.email,
+            role: 'Super Admin',
+            photoURL: profile.photoURL,
+            lastLogin: serverTimestamp()
+          },
+          { merge: true }
+        );
+      } catch {
+        // Ignore non-fatal profile sync issues
       }
 
       return true;
     }
 
-    // 2. Fallback check: check Firestore admin_users or admin_allowlist
+    // Check Firestore admin_allowlist or admin_users for delegated studio admins
     try {
-      const userDocRef = doc(db, 'admin_users', user.uid);
-      const userSnap = await getDoc(userDocRef);
+      const allowlistSnap = await getDoc(doc(db, 'admin_allowlist', email));
+      if (allowlistSnap.exists()) {
+        const allowData = allowlistSnap.data();
+        const profile = {
+          uid: user.uid,
+          email,
+          displayName: user.displayName || 'Studio Admin',
+          photoURL: user.photoURL || null,
+          role: allowData.role || 'Admin'
+        };
+        setIsAdmin(true);
+        setAdminProfile(profile);
+        setAuthError(null);
+        return true;
+      }
+
+      const userSnap = await getDoc(doc(db, 'admin_users', user.uid));
       if (userSnap.exists()) {
         const data = userSnap.data();
         setIsAdmin(true);
         setAdminProfile({
           uid: user.uid,
-          email: user.email,
+          email,
           displayName: data.name || user.displayName || 'Studio Admin',
           photoURL: user.photoURL || null,
           role: data.role || 'Admin'
@@ -84,20 +120,25 @@ export function AuthProvider({ children }) {
         setAuthError(null);
         return true;
       }
-    } catch (err) {
-      // Ignored
+    } catch {
+      // Fail closed on read error
     }
 
-    // If authenticated with an unauthorized email address
+    // Unauthorized account — fail closed without revealing allowed admin addresses
     setIsAdmin(false);
     setAdminProfile(null);
-    const deniedMsg = `Access Denied: ${user.email} is not authorized. Please sign in with gulesh788@gmail.com or leovantage059@gmail.com.`;
-    setAuthError(deniedMsg);
-    await signOut(auth);
+    setAuthError(`Access Denied: ${email} is not authorized to access LeoVantage Admin OS.`);
+    await signOut(auth).catch(() => {});
     return false;
   };
 
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError('Firebase configuration is missing. Check .env environment variables.');
+      setLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
@@ -114,6 +155,12 @@ export function AuthProvider({ children }) {
 
   const loginWithGoogle = async () => {
     setAuthError(null);
+    if (!isFirebaseConfigured || !auth) {
+      const cfgErr = new Error('Firebase authentication is not configured. Check your .env file.');
+      setAuthError(cfgErr.message);
+      throw cfgErr;
+    }
+
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({
@@ -122,15 +169,14 @@ export function AuthProvider({ children }) {
       const cred = await signInWithPopup(auth, provider);
       const isAuth = await checkAdminStatus(cred.user);
       if (!isAuth) {
-        throw new Error(`Access Denied: ${cred.user.email} is not authorized to access LeoVantage Admin OS. Only gulesh788@gmail.com and leovantage059@gmail.com are allowed.`);
+        throw new Error(`Access Denied: ${cred.user.email} is not authorized to access LeoVantage Admin OS.`);
       }
       return cred.user;
     } catch (err) {
-      console.error('Google Sign-In Error:', err);
       if (err.code === 'auth/popup-closed-by-user') {
         setAuthError('Sign-in cancelled. Please click "Continue with Google" to log in.');
       } else if (err.code === 'auth/popup-blocked') {
-        setAuthError('Popup blocked by browser. Please allow popups for localhost to sign in with Google.');
+        setAuthError('Popup blocked by browser. Please allow popups for this origin to sign in.');
       } else {
         setAuthError(err.message || 'Authentication failed. Please verify your Google account.');
       }
@@ -140,7 +186,9 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     setAuthError(null);
-    await signOut(auth);
+    if (auth) {
+      await signOut(auth);
+    }
     setCurrentUser(null);
     setIsAdmin(false);
     setAdminProfile(null);

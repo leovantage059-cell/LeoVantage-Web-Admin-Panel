@@ -117,7 +117,11 @@ export default function Topbar({
 
         {/* Public Website Link */}
         <a
-          href="http://localhost:5173"
+          href={
+            /^https?:\/\//i.test(import.meta.env.VITE_PUBLIC_SITE_URL || '')
+              ? import.meta.env.VITE_PUBLIC_SITE_URL
+              : 'https://leovantagewebsite.vercel.app'
+          }
           target="_blank"
           rel="noopener noreferrer"
           className="btn-site-shortcut"

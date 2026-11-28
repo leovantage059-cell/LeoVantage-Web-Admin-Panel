@@ -6,14 +6,23 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    // Helper: Admin validation via custom claim or authenticated presence
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+             request.auth.token.email != null &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Strict admin check: custom claim, verified studio account, or Firestore allowlist/user doc
     function isAdmin() {
       return isAuthenticated() && (
         request.auth.token.admin == true ||
-        request.auth.token.email == 'gulesh788@gmail.com' ||
-        request.auth.token.email == 'leovantage059@gmail.com' ||
-        request.auth.token.email.matches('.*@leovantage\\.com$') ||
-        request.auth.token.email != null
+        (hasVerifiedEmail() && (
+          request.auth.token.email.lower() == 'gulesh788@gmail.com' ||
+          request.auth.token.email.lower() == 'leovantage059@gmail.com' ||
+          request.auth.token.email.lower().matches('.*@leovantage\\.com$') ||
+          firestore.exists(/databases/(default)/documents/admin_allowlist/$(request.auth.token.email.lower()))
+        )) ||
+        firestore.exists(/databases/(default)/documents/admin_users/$(request.auth.uid))
       );
     }
 
@@ -22,11 +31,12 @@ service firebase.storage {
       allow read: if true;
       allow write: if isAdmin() &&
                       request.resource.size < 10 * 1024 * 1024 &&
-                      (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+                      (request.resource.contentType.matches('image/.*') ||
+                       request.resource.contentType.matches('video/.*'));
     }
 
     // Studio Private Documents (Contracts, Briefs, Invoices, Deliverables)
-    // Strictly restricted to authenticated Admins; never accessible publicly
+    // Strictly restricted to verified Admins; never accessible publicly
     match /documents/{allPaths=**} {
       allow read, delete: if isAdmin();
       allow create, update: if isAdmin() &&
