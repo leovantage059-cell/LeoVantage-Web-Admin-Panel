@@ -1,13 +1,85 @@
 import React, { useState } from 'react';
-import { Star, Plus } from 'lucide-react';
+import { Star, Plus, RefreshCw } from 'lucide-react';
 import Modal from '../components/Modal';
-import { saveReview, deleteReview } from '../services/firestoreService';
+import {
+  saveReview,
+  updateReviewStatus,
+  deleteReview,
+  syncDefaultReviewsToFirestore
+} from '../services/firestoreService';
+import { DEFAULT_WEBSITE_REVIEWS } from '../data/defaultReviews';
+
+/* Custom geometric SVG action icons (no emojis) */
+function ApproveActionIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M5.25 8.2L7.1 10.05L10.85 6.1"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function RejectActionIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M5.8 5.8L10.2 10.2M10.2 5.8L5.8 10.2"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function EditActionIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M9.8 2.9L13.1 6.2M2.75 13.25L3.4 10.1L10.8 2.7C11.2 2.3 11.85 2.3 12.25 2.7L13.3 3.75C13.7 4.15 13.7 4.8 13.3 5.2L5.9 12.6L2.75 13.25Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function DeleteActionIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.75 4.25H13.25M6 4.25V2.8C6 2.52 6.22 2.3 6.5 2.3H9.5C9.78 2.3 10 2.52 10 2.8V4.25M4.4 4.25L5.05 12.7C5.1 13.25 5.56 13.68 6.12 13.68H9.88C10.44 13.68 10.9 13.25 10.95 12.7L11.6 4.25"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.8 6.9V11M9.2 6.9V11"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 export default function ReviewsView({ reviews = [], showToast }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReview, setEditingReview] = useState(null);
   const [formData, setFormData] = useState(getInitialForm());
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('All');
 
   function getInitialForm() {
     return {
@@ -18,13 +90,40 @@ export default function ReviewsView({ reviews = [], showToast }) {
       project: '',
       stars: 5,
       quote: '',
+      order: 1,
       status: 'Published'
     };
   }
 
+  const pendingReviews = reviews.filter((r) => (r.status || 'Published') === 'Pending');
+  const publishedReviews = reviews.filter((r) => (r.status || 'Published') === 'Published');
+  const otherReviews = reviews.filter((r) => {
+    const st = r.status || 'Published';
+    return st === 'Draft' || st === 'Rejected';
+  });
+
+  const existingIds = new Set(reviews.map((r) => String(r.id)));
+  const existingNames = new Set(reviews.map((r) => String(r.name || '').trim().toLowerCase()));
+  const missingDefaultCount = DEFAULT_WEBSITE_REVIEWS.filter(
+    (r) =>
+      !existingIds.has(String(r.docId)) &&
+      !existingNames.has(String(r.name || '').trim().toLowerCase())
+  ).length;
+
+  const filteredReviews = reviews.filter((r) => {
+    const st = r.status || 'Published';
+    if (statusFilter === 'Pending') return st === 'Pending';
+    if (statusFilter === 'Published') return st === 'Published';
+    if (statusFilter === 'Other') return st === 'Draft' || st === 'Rejected';
+    return true;
+  });
+
   const handleOpenCreate = () => {
     setEditingReview(null);
-    setFormData(getInitialForm());
+    setFormData({
+      ...getInitialForm(),
+      order: reviews.length + 1
+    });
     setModalOpen(true);
   };
 
@@ -38,6 +137,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
       project: r.project || '',
       stars: r.stars || 5,
       quote: r.quote || '',
+      order: typeof r.order === 'number' ? r.order : reviews.length + 1,
       status: r.status || 'Published'
     });
     setModalOpen(true);
@@ -46,20 +146,27 @@ export default function ReviewsView({ reviews = [], showToast }) {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.quote.trim()) {
-      showToast('Client name and review quote are required.', 'error');
+      showToast('Client name and review description are required.', 'error');
       return;
     }
 
     setSaving(true);
     try {
+      const words = formData.name.trim().split(/\s+/).filter(Boolean);
+      const autoInitials =
+        words.length >= 2
+          ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+          : formData.name.trim().slice(0, 2).toUpperCase();
+
       await saveReview({
         id: formData.id || undefined,
         name: formData.name.trim(),
         role: formData.role.trim(),
-        initials: formData.initials || formData.name.slice(0, 2).toUpperCase(),
+        initials: (formData.initials || autoInitials).trim().toUpperCase().slice(0, 6),
         project: formData.project.trim().toUpperCase(),
-        stars: parseInt(formData.stars, 10) || 5,
+        stars: Math.min(5, Math.max(1, parseInt(formData.stars, 10) || 5)),
         quote: formData.quote.trim(),
+        order: Number.isFinite(Number(formData.order)) ? parseInt(formData.order, 10) : 1,
         status: formData.status
       });
 
@@ -69,6 +176,41 @@ export default function ReviewsView({ reviews = [], showToast }) {
       showToast(err.message || 'Failed to save review.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleApprove = async (r) => {
+    try {
+      const nextOrder = typeof r.order === 'number' ? r.order : 0;
+      await updateReviewStatus(r.id, 'Published', { order: nextOrder });
+      showToast(`Approved & published review from "${r.name}" to website.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to approve review.', 'error');
+    }
+  };
+
+  const handleReject = async (r) => {
+    try {
+      await updateReviewStatus(r.id, 'Rejected');
+      showToast(`Moved review from "${r.name}" to Rejected.`, 'info');
+    } catch (err) {
+      showToast(err.message || 'Failed to reject review.', 'error');
+    }
+  };
+
+  const handleSyncDefaultReviews = async () => {
+    setSyncing(true);
+    try {
+      const count = await syncDefaultReviewsToFirestore(DEFAULT_WEBSITE_REVIEWS, reviews);
+      if (count > 0) {
+        showToast(`Synced ${count} existing website reviews into Firebase Firestore.`, 'success');
+      } else {
+        showToast('All 10 default website reviews are already in Firebase.', 'info');
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to sync default reviews.', 'error');
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -86,109 +228,233 @@ export default function ReviewsView({ reviews = [], showToast }) {
     <div className="view-section">
       <div className="page-header">
         <div>
-          <h1 className="page-header-title">Client Reviews &amp; Testimonials</h1>
+          <h1 className="page-header-title">Client Reviews &amp; Moderation</h1>
           <p className="page-header-subtitle">
-            Manage verified client ratings, quotes, and project attribution shown on the public site
+            Approve client submissions, edit ratings &amp; quotes, and manage live website testimonials from Firebase
           </p>
         </div>
-        <div className="page-header-actions">
-          <button className="btn btn-lime btn-sm" onClick={handleOpenCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+        <div className="page-header-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {missingDefaultCount > 0 && (
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={handleSyncDefaultReviews}
+              disabled={syncing}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <RefreshCw size={14} />
+              <span>
+                {syncing
+                  ? 'Syncing to Firebase...'
+                  : `Import Existing Reviews (${missingDefaultCount})`}
+              </span>
+            </button>
+          )}
+          <button
+            className="btn btn-lime btn-sm"
+            onClick={handleOpenCreate}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
             <Plus size={14} />
             <span>Add Client Review</span>
           </button>
         </div>
       </div>
 
-      <div className="card">
-        {reviews.length === 0 ? (
+      {/* Filter Bar */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${statusFilter === 'All' ? 'btn-navy' : 'btn-outline'}`}
+          onClick={() => setStatusFilter('All')}
+        >
+          All Reviews ({reviews.length})
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${statusFilter === 'Pending' ? 'btn-navy' : 'btn-outline'}`}
+          onClick={() => setStatusFilter('Pending')}
+          style={
+            pendingReviews.length > 0 && statusFilter !== 'Pending'
+              ? { borderColor: 'var(--status-amber)', color: 'var(--status-amber)' }
+              : undefined
+          }
+        >
+          Pending Approval ({pendingReviews.length})
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${statusFilter === 'Published' ? 'btn-navy' : 'btn-outline'}`}
+          onClick={() => setStatusFilter('Published')}
+        >
+          Published ({publishedReviews.length})
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${statusFilter === 'Other' ? 'btn-navy' : 'btn-outline'}`}
+          onClick={() => setStatusFilter('Other')}
+        >
+          Draft / Rejected ({otherReviews.length})
+        </button>
+      </div>
+
+      <div className={filteredReviews.length === 0 ? 'card' : 'card reviews-table-card'}>
+        {filteredReviews.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon-wrap">
               <Star size={22} />
             </div>
-            <div className="empty-state-title">No client reviews registered</div>
-            <p className="empty-state-desc">Publish verified client quotes and star feedback.</p>
-            <button className="btn btn-lime btn-sm" onClick={handleOpenCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Plus size={14} />
-              <span>Add First Review</span>
-            </button>
+            <div className="empty-state-title">
+              {reviews.length === 0
+                ? 'No reviews in Firebase yet'
+                : `No reviews in "${statusFilter}" filter`}
+            </div>
+            <p className="empty-state-desc">
+              {reviews.length === 0
+                ? 'Import all 10 existing website reviews into Firebase so they load live and can be edited here, or add a new review.'
+                : 'Try switching tabs or wait for new client submissions.'}
+            </p>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              {missingDefaultCount > 0 && (
+                <button
+                  className="btn btn-navy btn-sm"
+                  onClick={handleSyncDefaultReviews}
+                  disabled={syncing}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <RefreshCw size={14} />
+                  <span>{syncing ? 'Importing...' : `Import ${missingDefaultCount} Existing Reviews`}</span>
+                </button>
+              )}
+              <button
+                className="btn btn-lime btn-sm"
+                onClick={handleOpenCreate}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <Plus size={14} />
+                <span>Add Client Review</span>
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="table-container" style={{ border: 'none' }}>
-            <table className="data-table">
+          <div className="reviews-table-wrap">
+            <table className="data-table reviews-table">
+              <colgroup>
+                <col className="col-review-client" />
+                <col className="col-review-role" />
+                <col className="col-review-project" />
+                <col className="col-review-rating" />
+                <col className="col-review-quote" />
+                <col className="col-review-status" />
+                <col className="col-review-actions" />
+              </colgroup>
               <thead>
                 <tr>
                   <th>Client</th>
-                  <th>Designation / Organization</th>
-                  <th>Associated Project</th>
+                  <th>Role / Business</th>
+                  <th>Project</th>
                   <th>Rating</th>
-                  <th>Quote Snippet</th>
+                  <th>Review Description</th>
                   <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th className="reviews-actions-th">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {reviews.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <div className="td-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div className="admin-avatar" style={{ border: '1px solid var(--border-medium)', color: 'var(--brand-lime)' }}>
-                          {r.initials || 'C'}
+                {filteredReviews.map((r) => {
+                  const status = r.status || 'Published';
+                  return (
+                    <tr key={r.id}>
+                      <td data-label="Client">
+                        <div className="td-primary review-client-cell">
+                          <div className="admin-avatar review-client-avatar">
+                            {r.initials || 'C'}
+                          </div>
+                          <div className="review-client-meta">
+                            <div className="review-client-name">{r.name}</div>
+                            {r.source === 'Website Review Form' && (
+                              <span className="review-client-sub">Client Submission</span>
+                            )}
+                          </div>
                         </div>
-                        <span>{r.name}</span>
-                      </div>
-                    </td>
-                    <td>{r.role}</td>
-                    <td>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--brand-lime)', fontWeight: 600 }}>
-                        {r.project}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '2px', alignItems: 'center' }}>
-                        {Array.from({ length: 5 }).map((_, i) => (
-                          <Star
-                            key={i}
-                            size={12}
-                            fill={i < (r.stars || 5) ? 'var(--status-amber)' : 'none'}
-                            color={i < (r.stars || 5) ? 'var(--status-amber)' : 'var(--text-muted)'}
-                            strokeWidth={1.5}
-                          />
-                        ))}
-                        <span style={{ fontSize: '0.74rem', marginLeft: '4px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-                          {r.stars || 5}.0
+                      </td>
+                      <td data-label="Role / Business">
+                        <div className="review-cell-text">{r.role}</div>
+                      </td>
+                      <td data-label="Project">
+                        <div className="review-project-text">{r.project}</div>
+                      </td>
+                      <td data-label="Rating">
+                        <div className="review-rating-cell">
+                          <div className="review-stars-row">
+                            {Array.from({ length: 5 }).map((_, i) => (
+                              <Star
+                                key={i}
+                                size={11}
+                                fill={i < (r.stars || 5) ? 'var(--status-amber)' : 'none'}
+                                color={i < (r.stars || 5) ? 'var(--status-amber)' : 'var(--text-muted)'}
+                                strokeWidth={1.5}
+                              />
+                            ))}
+                          </div>
+                          <span className="review-rating-num">{r.stars || 5}.0</span>
+                        </div>
+                      </td>
+                      <td data-label="Review Description">
+                        <div className="review-quote-snippet" title={r.quote || ''}>
+                          {r.quote || ''}
+                        </div>
+                      </td>
+                      <td data-label="Status">
+                        <span className={`badge badge-${status.toLowerCase()}`}>
+                          {status}
                         </span>
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ maxWidth: '280px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        {r.quote?.slice(0, 80)}...
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`badge badge-${(r.status || 'published').toLowerCase()}`}>
-                        {r.status || 'Published'}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '6px' }}>
-                        <button
-                          className="btn btn-navy btn-sm"
-                          style={{ padding: '4px 8px', fontSize: '0.74rem' }}
-                          onClick={() => handleOpenEdit(r)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          className="btn btn-danger-outline btn-sm"
-                          style={{ padding: '4px 8px', fontSize: '0.74rem' }}
-                          onClick={() => handleDelete(r)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td data-label="Actions" className="review-actions-cell">
+                        <div className="review-actions-group">
+                          {status !== 'Published' && (
+                            <button
+                              type="button"
+                              className="review-icon-btn review-icon-btn-approve"
+                              onClick={() => handleApprove(r)}
+                              title="Approve & Publish"
+                              aria-label={`Approve review from ${r.name}`}
+                            >
+                              <ApproveActionIcon />
+                            </button>
+                          )}
+                          {status === 'Pending' && (
+                            <button
+                              type="button"
+                              className="review-icon-btn review-icon-btn-reject"
+                              onClick={() => handleReject(r)}
+                              title="Reject Submission"
+                              aria-label={`Reject review from ${r.name}`}
+                            >
+                              <RejectActionIcon />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="review-icon-btn review-icon-btn-edit"
+                            onClick={() => handleOpenEdit(r)}
+                            title="Edit Review"
+                            aria-label={`Edit review from ${r.name}`}
+                          >
+                            <EditActionIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="review-icon-btn review-icon-btn-delete"
+                            onClick={() => handleDelete(r)}
+                            title="Delete Review"
+                            aria-label={`Delete review from ${r.name}`}
+                          >
+                            <DeleteActionIcon />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -200,7 +466,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingReview ? `Edit Review: ${editingReview.name}` : 'Add Client Review'}
-        maxWidth="600px"
+        maxWidth="620px"
         footer={
           <>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setModalOpen(false)}>
@@ -227,7 +493,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
               />
             </div>
             <div className="form-group">
-              <label className="form-label" htmlFor="revRole">Role &amp; Company</label>
+              <label className="form-label" htmlFor="revRole">Role &amp; Business / Organization</label>
               <input
                 type="text"
                 id="revRole"
@@ -262,12 +528,40 @@ export default function ReviewsView({ reviews = [], showToast }) {
                 <option value="5">5 Stars (Exceptional)</option>
                 <option value="4">4 Stars (Very Good)</option>
                 <option value="3">3 Stars (Good)</option>
+                <option value="2">2 Stars (Fair)</option>
+                <option value="1">1 Star (Needs Work)</option>
               </select>
             </div>
           </div>
 
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label" htmlFor="revInitials">Avatar Initials</label>
+              <input
+                type="text"
+                id="revInitials"
+                className="form-control"
+                value={formData.initials}
+                onChange={(e) => setFormData({ ...formData, initials: e.target.value })}
+                placeholder="Auto from name if blank"
+                maxLength={6}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="revOrder">Display Order</label>
+              <input
+                type="number"
+                id="revOrder"
+                className="form-control"
+                value={formData.order}
+                onChange={(e) => setFormData({ ...formData, order: e.target.value })}
+                min={0}
+              />
+            </div>
+          </div>
+
           <div className="form-group">
-            <label className="form-label" htmlFor="revQuote">Client Testimonial Quote *</label>
+            <label className="form-label" htmlFor="revQuote">Review Description *</label>
             <textarea
               id="revQuote"
               className="form-control"
@@ -287,8 +581,10 @@ export default function ReviewsView({ reviews = [], showToast }) {
               value={formData.status}
               onChange={(e) => setFormData({ ...formData, status: e.target.value })}
             >
-              <option value="Published">Published</option>
-              <option value="Draft">Draft</option>
+              <option value="Pending">Pending (Awaiting Approval)</option>
+              <option value="Published">Published (Visible on Website)</option>
+              <option value="Draft">Draft (Hidden)</option>
+              <option value="Rejected">Rejected (Hidden)</option>
             </select>
           </div>
         </form>

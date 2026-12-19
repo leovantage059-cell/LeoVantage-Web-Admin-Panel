@@ -49,7 +49,13 @@ export default function Sidebar({ currentView, setCurrentView, counts = {}, mobi
         { key: 'projects', label: 'Projects & Case Studies', icon: Briefcase, count: counts.projects },
         { key: 'services', label: 'Services & Pricing', icon: Layers, count: counts.services },
         { key: 'team', label: 'Team & Founders', icon: Users },
-        { key: 'reviews', label: 'Client Reviews', icon: Star, count: counts.reviews },
+        {
+          key: 'reviews',
+          label: 'Client Reviews',
+          icon: Star,
+          count: counts.pendingReviews > 0 ? counts.pendingReviews : counts.reviews,
+          highlight: counts.pendingReviews > 0
+        },
         { key: 'faqs', label: 'FAQs & Process Steps', icon: HelpCircle },
         { key: 'settings', label: 'Site Settings & Access', icon: Settings },
       ]

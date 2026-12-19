@@ -174,6 +174,7 @@ function AdminShell() {
     projects: projects.length,
     services: services.length,
     reviews: reviews.length,
+    pendingReviews: reviews.filter((r) => (r.status || 'Published') === 'Pending').length,
     clients: clients.length,
     activeProjects: deliveryProjects.filter((d) => d.stage !== 'Launched').length,
     tasks: tasks.filter((t) => t.status !== 'Done').length,

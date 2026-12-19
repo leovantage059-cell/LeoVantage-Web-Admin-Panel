@@ -11,13 +11,13 @@ service cloud.firestore {
     //   - services/{serviceId}: status == 'Published' && visibility == true for public read
     //   - pricing_packages/{packageId}: status == 'Published' for public read
     //   - team_members/{memberId}: status == 'Published' && visibility == true for public read
-    //   - reviews/{reviewId}: status == 'Published' for public read
+    //   - reviews/{reviewId}: status == 'Published' for public read; public create forced to 'Pending'
     //   - faqs/{faqId}: status == 'Published' for public read
     //   - process_steps/{stepId}: status == 'Published' for public read
     //   - site_hero/{heroDoc}: visibility == true for public read
     //   - site_settings/{settingDoc}: only 'general' doc is public read; others admin-only
     //
-    // Public Lead Submission Collection:
+    // Public Lead & Review Submission Collections:
     //   - inquiries/{inquiryId}: public create only (strict schema & size limits);
     //     read/update/delete strictly restricted to admins.
     //     Required on create: name (string 2..100), email (string <= 120),
@@ -25,6 +25,12 @@ service cloud.firestore {
     //     Optional on create: phone (string <= 30), budget (string <= 80),
     //       timeline (string <= 80), message (string <= 2500),
     //       submittedAt (string <= 40), source (string <= 80).
+    //   - reviews/{reviewId}: public create with strict schema & size limits;
+    //     read requires status == 'Published' or admin; update/delete admin-only.
+    //     Required on create: name (string 2..100), role (string 2..120),
+    //       project (string 2..100), stars (int 1..5), quote (string 10..1200),
+    //       initials (string 1..6), status == 'Pending', createdAt (timestamp).
+    //     Optional on create: submittedAt (string 0..40), source (string 0..80).
     //
     // Internal CRM / Operations / Auth Collections (admin-only):
     //   - clients, delivery_projects, documents, notes, call_records,
@@ -109,9 +115,9 @@ service cloud.firestore {
         data.email is string &&
         data.email.size() <= 120 &&
         data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
-        data.service is string &&
-        data.service.size() >= 2 &&
-        data.service.size() <= 100 &&
+        data['service'] is string &&
+        data['service'].size() >= 2 &&
+        data['service'].size() <= 100 &&
         data.status == 'New' &&
         data.createdAt is timestamp &&
         isValidOptionalString(data, 'phone', 0, 30) &&
@@ -122,6 +128,54 @@ service cloud.firestore {
         isValidOptionalString(data, 'source', 0, 80) &&
         !('notes' in data) &&
         !('internalNotes' in data);
+    }
+
+    // Strict schema, type, length, and moderation-status validation for public review creation
+    function isValidReviewCreate(data) {
+      return data.keys().hasOnly([
+          'name',
+          'role',
+          'project',
+          'stars',
+          'quote',
+          'initials',
+          'status',
+          'createdAt',
+          'submittedAt',
+          'source'
+        ]) &&
+        data.keys().hasAll([
+          'name',
+          'role',
+          'project',
+          'stars',
+          'quote',
+          'initials',
+          'status',
+          'createdAt'
+        ]) &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 100 &&
+        data.role is string &&
+        data.role.size() >= 2 &&
+        data.role.size() <= 120 &&
+        data.project is string &&
+        data.project.size() >= 2 &&
+        data.project.size() <= 100 &&
+        data.stars is int &&
+        data.stars >= 1 &&
+        data.stars <= 5 &&
+        data.quote is string &&
+        data.quote.size() >= 10 &&
+        data.quote.size() <= 1200 &&
+        data.initials is string &&
+        data.initials.size() >= 1 &&
+        data.initials.size() <= 6 &&
+        data.status == 'Pending' &&
+        data.createdAt is timestamp &&
+        isValidOptionalString(data, 'submittedAt', 0, 40) &&
+        isValidOptionalString(data, 'source', 0, 80);
     }
 
     // ===============================================================
@@ -152,7 +206,8 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow read: if (resource != null && resource.data.status == 'Published') || isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() || (request.resource.data.status == 'Pending' && isValidReviewCreate(request.resource.data));
+      allow update, delete: if isAdmin();
     }
 
     match /faqs/{faqId} {

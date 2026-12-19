@@ -198,8 +198,18 @@ export async function deleteTeamMember(id) {
 export function subscribeReviews(callback) {
   const q = collection(db, 'reviews');
   return onSnapshot(q, (snap) => {
-    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    items.sort((a, b) => (a.order || 0) - (b.order || 0));
+    const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    items.sort((a, b) => {
+      const aPending = (a.status || 'Published') === 'Pending' ? 0 : 1;
+      const bPending = (b.status || 'Published') === 'Pending' ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      const orderA = typeof a.order === 'number' ? a.order : 9999;
+      const orderB = typeof b.order === 'number' ? b.order : 9999;
+      if (orderA !== orderB) return orderA - orderB;
+      const timeA = a.createdAt?.seconds || 0;
+      const timeB = b.createdAt?.seconds || 0;
+      return timeB - timeA;
+    });
     callback(items);
   });
 }
@@ -217,6 +227,41 @@ export async function saveReview(reviewData) {
       updatedAt: serverTimestamp()
     });
   }
+}
+
+export async function updateReviewStatus(id, status, extra = {}) {
+  await updateDoc(doc(db, 'reviews', String(id)), {
+    status,
+    ...extra,
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function syncDefaultReviewsToFirestore(defaultReviews, existingReviews = []) {
+  const existingIds = new Set(existingReviews.map((r) => String(r.id)));
+  const existingNames = new Set(existingReviews.map((r) => String(r.name || '').trim().toLowerCase()));
+  let createdCount = 0;
+
+  for (const rev of defaultReviews) {
+    const targetId = String(rev.docId || `rev-${rev.id}`);
+    const normalizedName = String(rev.name || '').trim().toLowerCase();
+    if (existingIds.has(targetId) || (normalizedName && existingNames.has(normalizedName))) continue;
+    await setDoc(doc(db, 'reviews', targetId), {
+      name: rev.name,
+      role: rev.role,
+      initials: rev.initials,
+      project: rev.project,
+      stars: rev.stars,
+      quote: rev.quote,
+      order: rev.order,
+      status: 'Published',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    createdCount++;
+  }
+
+  return createdCount;
 }
 
 export async function deleteReview(id) {
