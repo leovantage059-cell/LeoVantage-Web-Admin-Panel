@@ -15,9 +15,9 @@ export default function SettingsView({ showToast }) {
   const [settings, setSettings] = useState({
     agencyName: 'LeoVantage Web Studio',
     tagline: 'PLAN. BUILD. LAUNCH.',
-    supportEmail: 'hello@leovantage.com',
-    phone: '+91 98765 43210',
-    address: 'Bengaluru, Karnataka, India'
+    supportEmail: 'info@leovantagewebstudio.com',
+    phone: '+91 95849 40595',
+    address: 'Durg, Chhattisgarh, India'
   });
 
   const [allowlist, setAllowlist] = useState([]);
@@ -30,7 +30,16 @@ export default function SettingsView({ showToast }) {
     async function load() {
       try {
         const data = await getSiteSettings();
-        if (data) setSettings(data);
+        if (data) {
+          setSettings((prev) => ({
+            ...prev,
+            agencyName: data.agencyName ?? prev.agencyName,
+            tagline: data.tagline ?? prev.tagline,
+            supportEmail: data.supportEmail ?? prev.supportEmail,
+            phone: data.phone ?? prev.phone,
+            address: data.address ?? prev.address
+          }));
+        }
       } catch (err) {
         console.error('Error loading settings:', err);
       }
@@ -47,7 +56,13 @@ export default function SettingsView({ showToast }) {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await updateSiteSettings(settings);
+      await updateSiteSettings({
+        agencyName: settings.agencyName,
+        tagline: settings.tagline,
+        supportEmail: settings.supportEmail,
+        phone: settings.phone,
+        address: settings.address
+      });
       showToast('General studio settings updated.', 'success');
     } catch (err) {
       showToast(err.message || 'Failed to update settings', 'error');

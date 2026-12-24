@@ -240,7 +240,7 @@ export default function TasksView({ tasks = [], clients = [], showToast, modalOp
               className="form-control"
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-              placeholder="e.g. Implement offline SQLite sync bridge for Hisaab mobile app"
+              placeholder="e.g. Prepare Play Store release assets for WakeUp Bell"
               required
             />
           </div>
@@ -254,12 +254,12 @@ export default function TasksView({ tasks = [], clients = [], showToast, modalOp
                 value={formData.assignee}
                 onChange={(e) => setFormData({ ...formData, assignee: e.target.value })}
               >
-                <option value="Rahul">Rahul (Co-Founder &amp; Tech Lead)</option>
-                <option value="Gulesh Patel">Gulesh Patel (Co-Founder &amp; Creative Dir)</option>
+                <option value="Gulesh Patel">Gulesh Patel (Co-Founder &amp; Creative Director)</option>
                 <option value="Nitin Sinha">Nitin Sinha (Co-Founder &amp; Product Head)</option>
-                <option value="Aarav Kapoor">Aarav Kapoor (Senior UI/UX)</option>
-                <option value="Pooja Sharma">Pooja Sharma (Frontend Motion)</option>
-                <option value="Varun Rao">Varun Rao (Mobile Architect)</option>
+                <option value="Anmol Shrivastava">Anmol Shrivastava (Senior UI/UX Designer)</option>
+                <option value="Tushar Patel">Tushar Patel (Frontend Motion Engineer)</option>
+                <option value="Dushyant">Dushyant (Mobile Architect)</option>
+                <option value="Manish">Manish (SEO &amp; Growth Analyst)</option>
               </select>
             </div>
             <div className="form-group">
@@ -312,7 +312,7 @@ export default function TasksView({ tasks = [], clients = [], showToast, modalOp
               className="form-control"
               value={formData.relatedTo}
               onChange={(e) => setFormData({ ...formData, relatedTo: e.target.value })}
-              placeholder="e.g. PID Academy / Hisaab Labs"
+              placeholder="e.g. Patel Institute Dongargaon / NEXTSTEP AI Solutions"
             />
           </div>
         </form>

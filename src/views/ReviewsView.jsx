@@ -203,9 +203,9 @@ export default function ReviewsView({ reviews = [], showToast }) {
     try {
       const count = await syncDefaultReviewsToFirestore(DEFAULT_WEBSITE_REVIEWS, reviews);
       if (count > 0) {
-        showToast(`Synced ${count} existing website reviews into Firebase Firestore.`, 'success');
+        showToast(`Synced ${count} website reviews into Firebase Firestore.`, 'success');
       } else {
-        showToast('All 10 default website reviews are already in Firebase.', 'info');
+        showToast('No default demo reviews remain to import. Add verified client reviews instead.', 'info');
       }
     } catch (err) {
       showToast(err.message || 'Failed to sync default reviews.', 'error');
@@ -310,7 +310,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
             </div>
             <p className="empty-state-desc">
               {reviews.length === 0
-                ? 'Import all 10 existing website reviews into Firebase so they load live and can be edited here, or add a new review.'
+                ? 'Add verified feedback from real clients here or share your /reviews#write-review link.'
                 : 'Try switching tabs or wait for new client submissions.'}
             </p>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -488,7 +488,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
                 className="form-control"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="e.g. Anand Kapoor"
+                placeholder="e.g. Verified Client Name"
                 required
               />
             </div>
@@ -500,7 +500,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
                 className="form-control"
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                placeholder="e.g. Director, PID Academy"
+                placeholder="e.g. Director, Patel Institute Dongargaon"
               />
             </div>
           </div>
@@ -514,7 +514,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
                 className="form-control"
                 value={formData.project}
                 onChange={(e) => setFormData({ ...formData, project: e.target.value })}
-                placeholder="e.g. PID EDUCATION ERP"
+                placeholder="e.g. pid-education or PATEL INSTITUTE"
               />
             </div>
             <div className="form-group">

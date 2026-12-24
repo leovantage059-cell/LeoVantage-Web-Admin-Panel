@@ -76,29 +76,82 @@ export async function updateHeroBanner(data) {
 /* ==========================================================================
    2. PROJECTS (CASE STUDIES & PORTFOLIO)
    ========================================================================== */
-export function subscribeProjects(callback) {
+export function subscribeProjects(callback, onError) {
   const q = collection(db, 'projects');
-  return onSnapshot(q, (snap) => {
-    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    items.sort((a, b) => (a.order || 0) - (b.order || 0));
-    callback(items);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      items.sort((a, b) => (a.order || 0) - (b.order || 0));
+      callback(items);
+    },
+    (err) => {
+      console.error('[LeoVantage Admin] Projects subscription error:', err);
+      if (typeof onError === 'function') onError(err);
+    }
+  );
+}
+
+export async function syncDefaultProjectsToFirestore(defaultProjects = [], existingProjects = [], overwrite = false) {
+  const existingIds = new Set(existingProjects.map((p) => String(p.id)));
+  let createdCount = 0;
+
+  for (let i = 0; i < defaultProjects.length; i++) {
+    const proj = defaultProjects[i];
+    const targetId = String(proj.id || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!targetId) continue;
+    if (!overwrite && existingIds.has(targetId)) continue;
+
+    const ref = doc(db, 'projects', targetId);
+    const payload = {
+      ...proj,
+      id: targetId,
+      dataVersion: Math.max(2, Number(proj.dataVersion || 2)),
+      coverImage: proj.coverImage || proj.image || '',
+      image: proj.image || proj.coverImage || '',
+      order: typeof proj.order === 'number' ? proj.order : i + 1,
+      status: proj.status || 'Published',
+      updatedAt: serverTimestamp()
+    };
+
+    if (!existingIds.has(targetId)) {
+      payload.createdAt = serverTimestamp();
+    }
+
+    await setDoc(ref, payload, { merge: true });
+    createdCount++;
+  }
+
+  return createdCount;
 }
 
 export async function saveProject(projectData) {
-  const { id, ...data } = projectData;
-  const projectSlug = id || data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const { id, preserveCreatedAt, ...data } = projectData;
+  const rawSlug = id || data.title || 'project';
+  const projectSlug = String(rawSlug)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   const ref = doc(db, 'projects', projectSlug);
 
   const payload = {
     ...data,
     id: projectSlug,
+    dataVersion: Math.max(2, Number(data.dataVersion || 2)),
+    order: typeof data.order === 'number' ? data.order : parseInt(data.order, 10) || 0,
     status: data.status || 'Published',
     updatedAt: serverTimestamp()
   };
 
-  if (!data.createdAt) {
-    payload.createdAt = serverTimestamp();
+  // Preserve original createdAt when editing an existing project
+  if (!preserveCreatedAt && !data.createdAt) {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      payload.createdAt = serverTimestamp();
+    }
   }
 
   await setDoc(ref, payload, { merge: true });
@@ -123,15 +176,81 @@ export function subscribeServices(callback) {
 
 export async function saveService(serviceData) {
   const { id, ...data } = serviceData;
-  const serviceId = id || data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const serviceId = (id || data.title || 'service')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   const ref = doc(db, 'services', serviceId);
   await setDoc(ref, {
     ...data,
     id: serviceId,
+    order: typeof data.order === 'number' ? data.order : parseInt(data.order, 10) || 0,
+    image: (data.image || '').trim(),
     status: data.status || 'Published',
     visibility: data.visibility !== false,
     updatedAt: serverTimestamp()
   }, { merge: true });
+}
+
+export async function syncDefaultServicesToFirestore(defaultServices = [], existingServices = [], overwrite = false) {
+  const existingIds = new Set(existingServices.map((s) => String(s.id)));
+  let count = 0;
+
+  for (let i = 0; i < defaultServices.length; i++) {
+    const srv = defaultServices[i];
+    const targetId = String(srv.id || srv.title || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!targetId) continue;
+    if (!overwrite && existingIds.has(targetId)) continue;
+
+    await setDoc(
+      doc(db, 'services', targetId),
+      {
+        ...srv,
+        id: targetId,
+        order: typeof srv.order === 'number' ? srv.order : i + 1,
+        status: srv.status || 'Published',
+        visibility: srv.visibility !== false,
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+    count++;
+  }
+
+  return count;
+}
+
+export async function syncDefaultPricingToFirestore(defaultPackages = [], existingPackages = [], overwrite = false) {
+  const existingIds = new Set(existingPackages.map((p) => String(p.id)));
+  let count = 0;
+
+  for (let i = 0; i < defaultPackages.length; i++) {
+    const pkg = defaultPackages[i];
+    const targetId = String(pkg.id || pkg.name || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!targetId) continue;
+    if (!overwrite && existingIds.has(targetId)) continue;
+
+    await setDoc(
+      doc(db, 'pricing_packages', targetId),
+      {
+        ...pkg,
+        id: targetId,
+        order: typeof pkg.order === 'number' ? pkg.order : i + 1,
+        status: pkg.status || 'Published',
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+    count++;
+  }
+
+  return count;
 }
 
 export async function deleteService(id) {
@@ -149,11 +268,15 @@ export function subscribePricingPackages(callback) {
 
 export async function savePricingPackage(pkgData) {
   const { id, ...data } = pkgData;
-  const pkgId = id || data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const pkgId = (id || data.name || 'package')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   const ref = doc(db, 'pricing_packages', pkgId);
   await setDoc(ref, {
     ...data,
     id: pkgId,
+    order: typeof data.order === 'number' ? data.order : parseInt(data.order, 10) || 0,
     status: data.status || 'Published',
     updatedAt: serverTimestamp()
   }, { merge: true });
@@ -705,9 +828,9 @@ export async function getSiteSettings() {
   return {
     agencyName: 'LeoVantage Web Studio',
     tagline: 'PLAN. BUILD. LAUNCH.',
-    supportEmail: 'hello@leovantage.com',
-    phone: '+91 98765 43210',
-    address: 'Bengaluru, Karnataka, India',
+    supportEmail: 'info@leovantagewebstudio.com',
+    phone: '+91 95849 40595',
+    address: 'Durg, Chhattisgarh, India',
     primaryColor: '#C7F36B',
     secondaryColor: '#121A2E'
   };
@@ -718,6 +841,25 @@ export async function updateSiteSettings(data) {
     ...data,
     updatedAt: serverTimestamp()
   }, { merge: true });
+}
+
+export async function getWorkSectionConfig(defaults = {}) {
+  const snap = await getDoc(doc(db, 'site_settings', 'general'));
+  if (snap.exists() && snap.data()?.workSection) {
+    return { ...defaults, ...snap.data().workSection };
+  }
+  return { ...defaults };
+}
+
+export async function updateWorkSectionConfig(workSectionData) {
+  await setDoc(
+    doc(db, 'site_settings', 'general'),
+    {
+      workSection: workSectionData,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
 }
 
 export function subscribeAdminAllowlist(callback) {

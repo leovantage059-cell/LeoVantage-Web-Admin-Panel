@@ -1,12 +1,25 @@
 import React, { useState } from 'react';
-import { Layers, Tag, Plus } from 'lucide-react';
+import {
+  Layers,
+  Tag,
+  Plus,
+  Upload,
+  RefreshCw,
+  Image as ImageIcon,
+  Star,
+  Trash2
+} from 'lucide-react';
 import Modal from '../components/Modal';
-import { 
-  saveService, 
-  deleteService, 
-  savePricingPackage, 
-  deletePricingPackage 
+import {
+  saveService,
+  deleteService,
+  savePricingPackage,
+  deletePricingPackage,
+  syncDefaultServicesToFirestore,
+  syncDefaultPricingToFirestore
 } from '../services/firestoreService';
+import { uploadImageToCloudinary } from '../services/cloudinaryService';
+import { DEFAULT_SERVICES, DEFAULT_PRICING_PACKAGES } from '../data/defaultServices';
 
 export default function ServicesView({ services = [], pricingPackages = [], showToast }) {
   const [activeTab, setActiveTab] = useState('services');
@@ -18,16 +31,33 @@ export default function ServicesView({ services = [], pricingPackages = [], show
   const [serviceForm, setServiceForm] = useState(getInitialServiceForm());
   const [pricingForm, setPricingForm] = useState(getInitialPricingForm());
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
+
+  const existingServiceIds = new Set(services.map((s) => String(s.id)));
+  const missingServicesCount = DEFAULT_SERVICES.filter(
+    (s) => !existingServiceIds.has(String(s.id))
+  ).length;
+
+  const existingPkgIds = new Set(pricingPackages.map((p) => String(p.id)));
+  const missingPricingCount = DEFAULT_PRICING_PACKAGES.filter(
+    (p) => !existingPkgIds.has(String(p.id))
+  ).length;
 
   function getInitialServiceForm() {
+    const nextIdx = services.length + 1;
     return {
       id: '',
-      number: '01',
+      order: nextIdx,
+      number: String(nextIdx).padStart(2, '0'),
       title: '',
+      image: '',
       desc: '',
       timeline: '3–6 Weeks',
-      deliverablesInput: 'Sub-second speed & 95+ Core Web Vitals, Custom animations, Headless CMS integration',
+      deliverablesInput:
+        'Custom frontend built with modern React\nFast loading speeds and smooth page transitions\nSecure API connections and clean database setups',
       featured: true,
+      visibility: true,
       status: 'Published'
     };
   }
@@ -35,30 +65,85 @@ export default function ServicesView({ services = [], pricingPackages = [], show
   function getInitialPricingForm() {
     return {
       id: '',
+      order: pricingPackages.length + 1,
       name: '',
       subtitle: '',
-      price: '₹45,000',
+      price: '₹18,000',
       unit: '/ project',
       badge: '',
-      featuresInput: 'Custom Responsive Website, Modern Figma UI, Contact Form with Alerts, 15 Days Support',
+      featuresInput:
+        'Custom Responsive Website\nModern UI Design & Layout\nContact Form with WhatsApp Alerts\n30 Days Post-Launch Support',
+      btnText: 'GET STARTED',
+      btnClass: 'btn-pill-dark',
       featured: false,
       status: 'Published'
     };
   }
 
+  const handleSyncDefaults = async () => {
+    setSyncing(true);
+    try {
+      if (activeTab === 'services') {
+        const count = await syncDefaultServicesToFirestore(DEFAULT_SERVICES, services, false);
+        showToast(
+          count > 0
+            ? `Synced ${count} default services into Firebase Firestore!`
+            : 'All default studio services are already in Firestore.',
+          count > 0 ? 'success' : 'info'
+        );
+      } else {
+        const count = await syncDefaultPricingToFirestore(
+          DEFAULT_PRICING_PACKAGES,
+          pricingPackages,
+          false
+        );
+        showToast(
+          count > 0
+            ? `Synced ${count} default pricing packages into Firebase Firestore!`
+            : 'All default pricing packages are already in Firestore.',
+          count > 0 ? 'success' : 'info'
+        );
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to sync defaults to Firestore.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const handleOpenEditService = (srv) => {
     setEditingService(srv);
     setServiceForm({
       id: srv.id || '',
+      order: typeof srv.order === 'number' ? srv.order : parseInt(srv.number, 10) || 0,
       number: srv.number || '01',
       title: srv.title || '',
+      image: srv.image || '',
       desc: srv.desc || '',
       timeline: srv.timeline || '',
       deliverablesInput: Array.isArray(srv.deliverables) ? srv.deliverables.join('\n') : '',
       featured: !!srv.featured,
+      visibility: srv.visibility !== false,
       status: srv.status || 'Published'
     });
     setServiceModalOpen(true);
+  };
+
+  const handleServiceThumbUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingThumb(true);
+    try {
+      const slug = serviceForm.id || serviceForm.title || 'service';
+      const { url } = await uploadImageToCloudinary(file, `services/${slug}`);
+      setServiceForm((prev) => ({ ...prev, image: url }));
+      showToast('Service card thumbnail uploaded to Cloudinary!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Cloudinary upload failed.', 'error');
+    } finally {
+      setUploadingThumb(false);
+      e.target.value = '';
+    }
   };
 
   const handleSaveService = async (e) => {
@@ -71,21 +156,27 @@ export default function ServicesView({ services = [], pricingPackages = [], show
     setSaving(true);
     try {
       const deliverables = serviceForm.deliverablesInput
-        ? serviceForm.deliverablesInput.split('\n').map((s) => s.trim()).filter(Boolean)
+        ? serviceForm.deliverablesInput
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
         : [];
 
       await saveService({
         id: serviceForm.id || undefined,
-        number: serviceForm.number,
+        order: Number.isFinite(Number(serviceForm.order)) ? parseInt(serviceForm.order, 10) : 0,
+        number: serviceForm.number.trim() || '01',
         title: serviceForm.title.trim(),
-        desc: serviceForm.desc,
-        timeline: serviceForm.timeline,
+        image: serviceForm.image.trim(),
+        desc: serviceForm.desc.trim(),
+        timeline: serviceForm.timeline.trim(),
         deliverables,
-        featured: serviceForm.featured,
+        featured: !!serviceForm.featured,
+        visibility: serviceForm.visibility !== false,
         status: serviceForm.status
       });
 
-      showToast(`Service "${serviceForm.title}" saved.`, 'success');
+      showToast(`Service "${serviceForm.title}" saved to Firestore.`, 'success');
       setServiceModalOpen(false);
     } catch (err) {
       showToast(err.message || 'Failed to save service.', 'error');
@@ -108,12 +199,15 @@ export default function ServicesView({ services = [], pricingPackages = [], show
     setEditingPricing(pkg);
     setPricingForm({
       id: pkg.id || '',
+      order: typeof pkg.order === 'number' ? pkg.order : 0,
       name: pkg.name || '',
       subtitle: pkg.subtitle || '',
       price: pkg.price || '',
       unit: pkg.unit || '/ project',
       badge: pkg.badge || '',
       featuresInput: Array.isArray(pkg.features) ? pkg.features.join('\n') : '',
+      btnText: pkg.btnText || 'GET STARTED',
+      btnClass: pkg.btnClass || (pkg.featured ? 'btn-pill-mint' : 'btn-pill-dark'),
       featured: !!pkg.featured,
       status: pkg.status || 'Published'
     });
@@ -130,18 +224,24 @@ export default function ServicesView({ services = [], pricingPackages = [], show
     setSaving(true);
     try {
       const features = pricingForm.featuresInput
-        ? pricingForm.featuresInput.split('\n').map((s) => s.trim()).filter(Boolean)
+        ? pricingForm.featuresInput
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
         : [];
 
       await savePricingPackage({
         id: pricingForm.id || undefined,
+        order: Number.isFinite(Number(pricingForm.order)) ? parseInt(pricingForm.order, 10) : 0,
         name: pricingForm.name.trim(),
-        subtitle: pricingForm.subtitle,
-        price: pricingForm.price,
-        unit: pricingForm.unit,
-        badge: pricingForm.badge || null,
+        subtitle: pricingForm.subtitle.trim(),
+        price: pricingForm.price.trim(),
+        unit: pricingForm.unit.trim(),
+        badge: pricingForm.badge.trim() || null,
         features,
-        featured: pricingForm.featured,
+        btnText: pricingForm.btnText.trim() || 'GET STARTED',
+        btnClass: pricingForm.featured ? 'btn-pill-mint' : pricingForm.btnClass || 'btn-pill-dark',
+        featured: !!pricingForm.featured,
         status: pricingForm.status
       });
 
@@ -170,10 +270,33 @@ export default function ServicesView({ services = [], pricingPackages = [], show
         <div>
           <h1 className="page-header-title">Services &amp; Pricing Packages</h1>
           <p className="page-header-subtitle">
-            Configure studio service offerings, key deliverables, and pricing tiers shown on the public website
+            Manage service card thumbnails (Cloudinary), deliverables, visibility, and live website pricing tiers
           </p>
         </div>
-        <div className="page-header-actions">
+        <div className="page-header-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {activeTab === 'services' && missingServicesCount > 0 && (
+            <button
+              className="btn btn-navy btn-sm"
+              onClick={handleSyncDefaults}
+              disabled={syncing}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <RefreshCw size={14} />
+              <span>{syncing ? 'Syncing...' : `Sync ${missingServicesCount} Default Services`}</span>
+            </button>
+          )}
+          {activeTab === 'pricing' && missingPricingCount > 0 && (
+            <button
+              className="btn btn-navy btn-sm"
+              onClick={handleSyncDefaults}
+              disabled={syncing}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <RefreshCw size={14} />
+              <span>{syncing ? 'Syncing...' : `Sync ${missingPricingCount} Default Tiers`}</span>
+            </button>
+          )}
+
           {activeTab === 'services' ? (
             <button
               className="btn btn-lime btn-sm"
@@ -228,8 +351,33 @@ export default function ServicesView({ services = [], pricingPackages = [], show
               <div className="empty-state-icon-wrap">
                 <Layers size={22} />
               </div>
-              <div className="empty-state-title">No services in database</div>
-              <p className="empty-state-desc">Add custom web development, mobile apps, or design services.</p>
+              <div className="empty-state-title">No services synced in Firestore yet</div>
+              <p className="empty-state-desc">
+                Import your 8 default LeoVantage services with 1 click, then upload custom Cloudinary card thumbnails or edit deliverables anytime.
+              </p>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  className="btn btn-navy btn-sm"
+                  onClick={handleSyncDefaults}
+                  disabled={syncing}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <RefreshCw size={14} />
+                  <span>{syncing ? 'Syncing...' : `Sync ${DEFAULT_SERVICES.length} Default Services`}</span>
+                </button>
+                <button
+                  className="btn btn-lime btn-sm"
+                  onClick={() => {
+                    setEditingService(null);
+                    setServiceForm(getInitialServiceForm());
+                    setServiceModalOpen(true);
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Plus size={14} />
+                  <span>Add Custom Service</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="table-container" style={{ border: 'none' }}>
@@ -237,9 +385,9 @@ export default function ServicesView({ services = [], pricingPackages = [], show
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Service Name</th>
+                    <th>Thumbnail &amp; Service Name</th>
                     <th>Timeline</th>
-                    <th>Deliverables Count</th>
+                    <th>Homepage</th>
                     <th>Status</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -249,14 +397,62 @@ export default function ServicesView({ services = [], pricingPackages = [], show
                     <tr key={srv.id}>
                       <td style={{ color: 'var(--brand-lime)', fontWeight: 700 }}>{srv.number || '01'}</td>
                       <td>
-                        <div className="td-primary">{srv.title}</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{srv.desc?.slice(0, 75)}...</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          {srv.image ? (
+                            <img
+                              src={srv.image}
+                              alt={srv.title}
+                              style={{
+                                width: '56px',
+                                height: '38px',
+                                objectFit: 'cover',
+                                borderRadius: '6px',
+                                border: '1px solid var(--border-subtle)',
+                                flexShrink: 0
+                              }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: '56px',
+                                height: '38px',
+                                borderRadius: '6px',
+                                background: 'var(--bg-card-muted)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: 'var(--text-muted)',
+                                flexShrink: 0
+                              }}
+                            >
+                              <ImageIcon size={15} />
+                            </div>
+                          )}
+                          <div>
+                            <div className="td-primary">{srv.title}</div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {(srv.desc || '').slice(0, 72)}
+                              {(srv.desc || '').length > 72 ? '...' : ''}
+                            </div>
+                          </div>
+                        </div>
                       </td>
                       <td>{srv.timeline || '3–6 Weeks'}</td>
-                      <td>{(srv.deliverables || []).length} Deliverables</td>
+                      <td>
+                        {srv.featured ? (
+                          <span
+                            className="badge badge-published"
+                            style={{ fontSize: '0.68rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                          >
+                            <Star size={11} fill="currentColor" /> Featured
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>Services Page</span>
+                        )}
+                      </td>
                       <td>
                         <span className={`badge badge-${(srv.status || 'published').toLowerCase()}`}>
-                          {srv.status || 'Published'}
+                          {srv.visibility === false ? 'Hidden' : srv.status || 'Published'}
                         </span>
                       </td>
                       <td style={{ textAlign: 'right' }}>
@@ -291,14 +487,26 @@ export default function ServicesView({ services = [], pricingPackages = [], show
               <div className="empty-state-icon-wrap">
                 <Tag size={22} />
               </div>
-              <div className="empty-state-title">No pricing tiers defined</div>
-              <p className="empty-state-desc">Configure Starter, Growth, or Enterprise ERP packages.</p>
+              <div className="empty-state-title">No pricing tiers in Firestore yet</div>
+              <p className="empty-state-desc">
+                Sync Starter, Growth / App, and Enterprise ERP packages into Firestore with one click.
+              </p>
+              <button
+                className="btn btn-navy btn-sm"
+                onClick={handleSyncDefaults}
+                disabled={syncing}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <RefreshCw size={14} />
+                <span>{syncing ? 'Syncing...' : `Sync ${DEFAULT_PRICING_PACKAGES.length} Default Packages`}</span>
+              </button>
             </div>
           ) : (
             <div className="table-container" style={{ border: 'none' }}>
               <table className="data-table">
                 <thead>
                   <tr>
+                    <th>Order</th>
                     <th>Package Name</th>
                     <th>Price</th>
                     <th>Badge</th>
@@ -310,12 +518,14 @@ export default function ServicesView({ services = [], pricingPackages = [], show
                 <tbody>
                   {pricingPackages.map((pkg) => (
                     <tr key={pkg.id}>
+                      <td style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>#{pkg.order ?? 0}</td>
                       <td>
                         <div className="td-primary">{pkg.name}</div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{pkg.subtitle}</div>
                       </td>
                       <td style={{ color: 'var(--brand-lime)', fontWeight: 700, fontSize: '0.95rem' }}>
-                        {pkg.price} <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{pkg.unit}</span>
+                        {pkg.price}{' '}
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{pkg.unit}</span>
                       </td>
                       <td>
                         {pkg.badge ? (
@@ -357,18 +567,18 @@ export default function ServicesView({ services = [], pricingPackages = [], show
         </div>
       )}
 
-      {/* Service Modal */}
+      {/* Service Modal with Cloudinary Thumbnail Upload */}
       <Modal
         isOpen={serviceModalOpen}
         onClose={() => setServiceModalOpen(false)}
         title={editingService ? `Edit Service: ${editingService.title}` : 'Add New Studio Service'}
-        maxWidth="640px"
+        maxWidth="680px"
         footer={
           <>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setServiceModalOpen(false)}>
               Cancel
             </button>
-            <button type="button" className="btn btn-lime btn-sm" onClick={handleSaveService} disabled={saving}>
+            <button type="button" className="btn btn-lime btn-sm" onClick={handleSaveService} disabled={saving || uploadingThumb}>
               <span>{saving ? 'Saving...' : 'Save Service'}</span>
             </button>
           </>
@@ -377,7 +587,18 @@ export default function ServicesView({ services = [], pricingPackages = [], show
         <form onSubmit={handleSaveService}>
           <div className="form-row">
             <div className="form-group">
-              <label className="form-label" htmlFor="srvNum">Service Index #</label>
+              <label className="form-label" htmlFor="srvOrder">Sort Order</label>
+              <input
+                type="number"
+                id="srvOrder"
+                className="form-control"
+                value={serviceForm.order}
+                onChange={(e) => setServiceForm({ ...serviceForm, order: e.target.value })}
+                min={0}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="srvNum">Card Index #</label>
               <input
                 type="text"
                 id="srvNum"
@@ -388,17 +609,90 @@ export default function ServicesView({ services = [], pricingPackages = [], show
               />
             </div>
             <div className="form-group">
-              <label className="form-label" htmlFor="srvTitle">Service Title *</label>
+              <label className="form-label" htmlFor="srvId">Slug ID</label>
               <input
                 type="text"
-                id="srvTitle"
+                id="srvId"
                 className="form-control"
-                value={serviceForm.title}
-                onChange={(e) => setServiceForm({ ...serviceForm, title: e.target.value })}
-                placeholder="e.g. Custom Web Development"
-                required
+                value={serviceForm.id}
+                onChange={(e) => setServiceForm({ ...serviceForm, id: e.target.value })}
+                placeholder="auto-from-title"
               />
             </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="srvTitle">Service Title *</label>
+            <input
+              type="text"
+              id="srvTitle"
+              className="form-control"
+              value={serviceForm.title}
+              onChange={(e) => setServiceForm({ ...serviceForm, title: e.target.value })}
+              placeholder="e.g. Custom Web Development"
+              required
+            />
+          </div>
+
+          {/* Cloudinary Service Card Thumbnail Upload */}
+          <div className="form-group">
+            <label className="form-label" htmlFor="srvImage">
+              Service Card Thumbnail (Cloudinary Upload or Direct URL)
+            </label>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input
+                type="text"
+                id="srvImage"
+                className="form-control"
+                value={serviceForm.image}
+                onChange={(e) => setServiceForm({ ...serviceForm, image: e.target.value })}
+                placeholder="https://res.cloudinary.com/.../service-thumb.jpg"
+              />
+              <label
+                className="btn btn-navy btn-sm"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap',
+                  cursor: uploadingThumb ? 'wait' : 'pointer'
+                }}
+              >
+                <Upload size={14} />
+                <span>{uploadingThumb ? 'Uploading...' : 'Cloudinary'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handleServiceThumbUpload}
+                  disabled={uploadingThumb}
+                />
+              </label>
+              {serviceForm.image && (
+                <button
+                  type="button"
+                  className="btn btn-danger-outline btn-sm"
+                  onClick={() => setServiceForm({ ...serviceForm, image: '' })}
+                  title="Remove thumbnail"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
+            {serviceForm.image && (
+              <img
+                src={serviceForm.image}
+                alt="Service thumbnail preview"
+                style={{
+                  marginTop: '10px',
+                  width: '100%',
+                  maxHeight: '180px',
+                  objectFit: 'cover',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-subtle)'
+                }}
+              />
+            )}
           </div>
 
           <div className="form-group">
@@ -436,6 +730,42 @@ export default function ServicesView({ services = [], pricingPackages = [], show
               placeholder="Sub-second page speeds&#10;Bespoke Architecture&#10;REST/GraphQL APIs"
             />
           </div>
+
+          <div className="form-row" style={{ alignItems: 'center', marginTop: '10px', gap: '16px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={serviceForm.featured}
+                onChange={(e) => setServiceForm({ ...serviceForm, featured: e.target.checked })}
+                style={{ width: '16px', height: '16px' }}
+              />
+              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>Feature on Homepage</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={serviceForm.visibility}
+                onChange={(e) => setServiceForm({ ...serviceForm, visibility: e.target.checked })}
+                style={{ width: '16px', height: '16px' }}
+              />
+              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>Visible on Website</span>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <label htmlFor="srvStatus" className="form-label" style={{ marginBottom: 0 }}>Status:</label>
+              <select
+                id="srvStatus"
+                className="form-control"
+                style={{ width: '130px' }}
+                value={serviceForm.status}
+                onChange={(e) => setServiceForm({ ...serviceForm, status: e.target.value })}
+              >
+                <option value="Published">Published</option>
+                <option value="Draft">Draft</option>
+              </select>
+            </div>
+          </div>
         </form>
       </Modal>
 
@@ -444,7 +774,7 @@ export default function ServicesView({ services = [], pricingPackages = [], show
         isOpen={pricingModalOpen}
         onClose={() => setPricingModalOpen(false)}
         title={editingPricing ? `Edit Package: ${editingPricing.name}` : 'Add Pricing Package'}
-        maxWidth="600px"
+        maxWidth="620px"
         footer={
           <>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setPricingModalOpen(false)}>
@@ -458,6 +788,17 @@ export default function ServicesView({ services = [], pricingPackages = [], show
       >
         <form onSubmit={handleSavePricing}>
           <div className="form-row">
+            <div className="form-group">
+              <label className="form-label" htmlFor="pkgOrder">Display Order</label>
+              <input
+                type="number"
+                id="pkgOrder"
+                className="form-control"
+                value={pricingForm.order}
+                onChange={(e) => setPricingForm({ ...pricingForm, order: e.target.value })}
+                min={0}
+              />
+            </div>
             <div className="form-group">
               <label className="form-label" htmlFor="pkgName">Package Name *</label>
               <input
@@ -478,7 +819,7 @@ export default function ServicesView({ services = [], pricingPackages = [], show
                 className="form-control"
                 value={pricingForm.price}
                 onChange={(e) => setPricingForm({ ...pricingForm, price: e.target.value })}
-                placeholder="e.g. ₹1,25,000"
+                placeholder="e.g. ₹18,000"
                 required
               />
             </div>
@@ -519,6 +860,17 @@ export default function ServicesView({ services = [], pricingPackages = [], show
                 placeholder="/ project"
               />
             </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="pkgBtnText">CTA Button Text</label>
+              <input
+                type="text"
+                id="pkgBtnText"
+                className="form-control"
+                value={pricingForm.btnText}
+                onChange={(e) => setPricingForm({ ...pricingForm, btnText: e.target.value })}
+                placeholder="CHOOSE GROWTH"
+              />
+            </div>
           </div>
 
           <div className="form-group">
@@ -531,6 +883,32 @@ export default function ServicesView({ services = [], pricingPackages = [], show
               onChange={(e) => setPricingForm({ ...pricingForm, featuresInput: e.target.value })}
               placeholder="Custom Web App&#10;Complete Design System&#10;Payment Gateway & Admin"
             />
+          </div>
+
+          <div className="form-row" style={{ alignItems: 'center', marginTop: '10px', gap: '16px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={pricingForm.featured}
+                onChange={(e) => setPricingForm({ ...pricingForm, featured: e.target.checked })}
+                style={{ width: '16px', height: '16px' }}
+              />
+              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>Highlight as Popular Card</span>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <label htmlFor="pkgStatus" className="form-label" style={{ marginBottom: 0 }}>Status:</label>
+              <select
+                id="pkgStatus"
+                className="form-control"
+                style={{ width: '130px' }}
+                value={pricingForm.status}
+                onChange={(e) => setPricingForm({ ...pricingForm, status: e.target.value })}
+              >
+                <option value="Published">Published</option>
+                <option value="Draft">Draft</option>
+              </select>
+            </div>
           </div>
         </form>
       </Modal>

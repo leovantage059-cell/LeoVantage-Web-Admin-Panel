@@ -59,6 +59,46 @@ export async function uploadDocumentFile(file, category = 'General', clientName 
 }
 
 /**
+ * Uploads a project cover or gallery screenshot to Firebase Storage under
+ * `projects/{slug}/{timestamp}_{cleanFileName}` and returns its download URL.
+ */
+export async function uploadProjectImage(file, projectSlug = 'general') {
+  if (!file) throw new Error('No image file selected.');
+  if (!file.type || !file.type.startsWith('image/')) {
+    throw new Error('Please upload a valid image file (PNG, JPG, or WebP).');
+  }
+  const maxSizeBytes = 8 * 1024 * 1024;
+  if (file.size > maxSizeBytes) {
+    throw new Error('Image exceeds maximum upload size of 8MB. Please compress to WebP.');
+  }
+
+  const safeSlug = String(projectSlug || 'general')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'general';
+  const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+  const storagePath = `projects/${safeSlug}/${Date.now()}_${cleanName}`;
+  const storageRef = ref(storage, storagePath);
+
+  try {
+    const uploadResult = await uploadBytes(storageRef, file, {
+      contentType: file.type,
+      customMetadata: {
+        projectSlug: safeSlug
+      }
+    });
+    const downloadUrl = await getDownloadURL(uploadResult.ref);
+    return { downloadUrl, storagePath };
+  } catch (err) {
+    console.error('[Project Image Upload Error]:', err);
+    if (err.code === 'storage/unauthorized') {
+      throw new Error('Permission denied by Storage Security Rules.');
+    }
+    throw new Error(err.message || 'Failed to upload project image.');
+  }
+}
+
+/**
  * Deletes a document from Firebase Storage and removes its Firestore record.
  */
 export async function removeDocumentFile(docRecord) {

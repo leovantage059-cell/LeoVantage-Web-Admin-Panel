@@ -299,7 +299,7 @@ export default function NotesCallsView({ notes = [], callRecords = [], showToast
                 className="form-control"
                 value={callForm.contactName}
                 onChange={(e) => setCallForm({ ...callForm, contactName: e.target.value })}
-                placeholder="e.g. Anand Kapoor"
+                placeholder="e.g. Client Contact Name"
                 required
               />
             </div>

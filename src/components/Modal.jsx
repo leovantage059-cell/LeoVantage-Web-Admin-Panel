@@ -1,7 +1,18 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
-export default function Modal({ isOpen, onClose, title, children, footer, maxWidth = '620px' }) {
+export default function Modal({
+  isOpen,
+  onClose,
+  title,
+  subtitle,
+  headerBadge,
+  subHeader,
+  children,
+  footer,
+  maxWidth = '620px',
+  bodyClassName = ''
+}) {
   const cardRef = useRef(null);
 
   useEffect(() => {
@@ -12,8 +23,9 @@ export default function Modal({ isOpen, onClose, title, children, footer, maxWid
     };
     window.addEventListener('keydown', handleKeyDown);
 
-    // Focus first focusable element
-    const focusable = cardRef.current?.querySelectorAll('input, button, select, textarea');
+    // Focus first focusable control inside body if available
+    const bodyEl = cardRef.current?.querySelector('.modal-body');
+    const focusable = (bodyEl || cardRef.current)?.querySelectorAll('input, select, textarea, button');
     if (focusable && focusable.length > 0) {
       focusable[0].focus();
     }
@@ -35,18 +47,26 @@ export default function Modal({ isOpen, onClose, title, children, footer, maxWid
     >
       <div className="modal-card" ref={cardRef} style={{ maxWidth }}>
         <div className="modal-header">
-          <h3 id="modal-title" className="modal-title">{title}</h3>
+          <div className="modal-header-main">
+            <div className="modal-title-row">
+              <h3 id="modal-title" className="modal-title">{title}</h3>
+              {headerBadge}
+            </div>
+            {subtitle && <div className="modal-subtitle">{subtitle}</div>}
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            className="icon-btn"
-            style={{ width: '30px', height: '30px' }}
+            className="icon-btn modal-close-btn"
             aria-label="Close modal"
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="modal-body">
+        {subHeader && <div className="modal-subheader">{subHeader}</div>}
+
+        <div className={`modal-body ${bodyClassName}`.trim()}>
           {children}
         </div>
 

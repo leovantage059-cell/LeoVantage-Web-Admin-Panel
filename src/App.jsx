@@ -94,7 +94,9 @@ function AdminShell() {
     if (!isAdmin) return;
 
     const unsubs = [
-      subscribeProjects(setProjects),
+      subscribeProjects(setProjects, (err) => {
+        showToast(`Failed to load projects from Firebase: ${err.message}`, 'error');
+      }),
       subscribeServices(setServices),
       subscribePricingPackages(setPricingPackages),
       subscribeTeamMembers(setTeamMembers),
@@ -203,6 +205,7 @@ function AdminShell() {
         return (
           <ProjectsView
             projects={searchFilteredProjects}
+            reviews={reviews}
             showToast={showToast}
             modalOpen={projectModalOpen}
             setModalOpen={setProjectModalOpen}

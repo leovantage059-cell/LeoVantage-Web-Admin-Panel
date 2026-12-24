@@ -218,7 +218,7 @@ export default function ClientsView({ clients = [], showToast, modalOpen, setMod
                 className="form-control"
                 value={formData.name}
                 onChange={handleChange}
-                placeholder="e.g. Anand Kapoor"
+                placeholder="e.g. Client Contact Name"
                 required
               />
             </div>
