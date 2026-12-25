@@ -10,9 +10,9 @@ export const DEFAULT_WORK_SECTION = {
 
   // Homepage Selected Work Section
   homeEyebrow: 'SELECTED WORK',
-  homeTitle: 'SHIPPED ECOSYSTEMS.',
+  homeTitle: 'RECENT PROJECTS.',
   homeCtaLabel: 'VIEW ALL PROJECTS',
-  homeMaxFeatured: 4,
+  homeMaxFeatured: 2,
 
   // Project Card Default CTA
   cardCtaLabel: 'Case Study',

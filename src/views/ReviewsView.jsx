@@ -5,7 +5,8 @@ import {
   saveReview,
   updateReviewStatus,
   deleteReview,
-  syncDefaultReviewsToFirestore
+  syncDefaultReviewsToFirestore,
+  isLegacyPrototypeReview
 } from '../services/firestoreService';
 import { DEFAULT_WEBSITE_REVIEWS } from '../data/defaultReviews';
 
@@ -102,6 +103,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
     return st === 'Draft' || st === 'Rejected';
   });
 
+  const legacyCount = reviews.filter((r) => isLegacyPrototypeReview(r)).length;
   const existingIds = new Set(reviews.map((r) => String(r.id)));
   const existingNames = new Set(reviews.map((r) => String(r.name || '').trim().toLowerCase()));
   const missingDefaultCount = DEFAULT_WEBSITE_REVIEWS.filter(
@@ -109,6 +111,7 @@ export default function ReviewsView({ reviews = [], showToast }) {
       !existingIds.has(String(r.docId)) &&
       !existingNames.has(String(r.name || '').trim().toLowerCase())
   ).length;
+  const needsRealFounderSync = legacyCount > 0 || missingDefaultCount > 0;
 
   const filteredReviews = reviews.filter((r) => {
     const st = r.status || 'Published';
@@ -198,17 +201,33 @@ export default function ReviewsView({ reviews = [], showToast }) {
     }
   };
 
-  const handleSyncDefaultReviews = async () => {
+  const handleSyncDefaultReviews = async (cleanLegacy = true) => {
+    if (
+      cleanLegacy &&
+      legacyCount > 0 &&
+      !window.confirm(
+        `Remove ${legacyCount} old prototype review(s) (e.g. Anand Kapoor) and sync all ${DEFAULT_WEBSITE_REVIEWS.length} real founder reviews into Firebase Firestore?`
+      )
+    ) {
+      return;
+    }
     setSyncing(true);
     try {
-      const count = await syncDefaultReviewsToFirestore(DEFAULT_WEBSITE_REVIEWS, reviews);
-      if (count > 0) {
-        showToast(`Synced ${count} website reviews into Firebase Firestore.`, 'success');
+      const { createdCount, removedCount } = await syncDefaultReviewsToFirestore(
+        DEFAULT_WEBSITE_REVIEWS,
+        reviews,
+        cleanLegacy
+      );
+      if (removedCount > 0 || createdCount > 0) {
+        showToast(
+          `Synced ${createdCount} real founder reviews${removedCount > 0 ? ` & removed ${removedCount} old prototype review(s)` : ''}!`,
+          'success'
+        );
       } else {
-        showToast('No default demo reviews remain to import. Add verified client reviews instead.', 'info');
+        showToast('All real founder reviews are already synced cleanly in Firebase.', 'info');
       }
     } catch (err) {
-      showToast(err.message || 'Failed to sync default reviews.', 'error');
+      showToast(err.message || 'Failed to sync reviews.', 'error');
     } finally {
       setSyncing(false);
     }
@@ -234,18 +253,20 @@ export default function ReviewsView({ reviews = [], showToast }) {
           </p>
         </div>
         <div className="page-header-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {missingDefaultCount > 0 && (
+          {needsRealFounderSync && (
             <button
-              className="btn btn-outline btn-sm"
-              onClick={handleSyncDefaultReviews}
+              className="btn btn-navy btn-sm"
+              onClick={() => handleSyncDefaultReviews(true)}
               disabled={syncing}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} />
               <span>
                 {syncing
-                  ? 'Syncing to Firebase...'
-                  : `Import Existing Reviews (${missingDefaultCount})`}
+                  ? 'Syncing...'
+                  : legacyCount > 0
+                    ? `Clean ${legacyCount} Prototype & Sync ${DEFAULT_WEBSITE_REVIEWS.length} Real Reviews`
+                    : `Sync ${missingDefaultCount} Real Founder Reviews`}
               </span>
             </button>
           )}
@@ -259,6 +280,43 @@ export default function ReviewsView({ reviews = [], showToast }) {
           </button>
         </div>
       </div>
+
+      {/* Legacy Prototype Reviews Cleanup Banner */}
+      {legacyCount > 0 && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '16px',
+            padding: '14px 18px',
+            borderColor: 'var(--status-amber)',
+            background: 'var(--status-amber-bg)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '14px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div style={{ fontSize: '0.84rem', color: 'var(--text-main)' }}>
+            <strong>{legacyCount} Old Prototype Review(s) Found in Firebase:</strong>{' '}
+            Click to permanently remove demo entries (Anand Kapoor, Vikram Joshi, Hisaab, etc.) and sync your{' '}
+            <strong>{DEFAULT_WEBSITE_REVIEWS.length} real founder reviews</strong> (4.8★ genuine mix) live to the website &amp; homepage marquee.
+          </div>
+          <button
+            className="btn btn-navy btn-sm"
+            onClick={() => handleSyncDefaultReviews(true)}
+            disabled={syncing}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}
+          >
+            <RefreshCw size={14} />
+            <span>
+              {syncing
+                ? 'Cleaning & Syncing...'
+                : `Replace ${legacyCount} Old with ${DEFAULT_WEBSITE_REVIEWS.length} Real Reviews`}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
@@ -562,15 +620,15 @@ export default function ReviewsView({ reviews = [], showToast }) {
 
           <div className="form-group">
             <label className="form-label" htmlFor="revQuote">Review Description *</label>
-            <textarea
-              id="revQuote"
-              className="form-control"
-              rows="4"
-              value={formData.quote}
-              onChange={(e) => setFormData({ ...formData, quote: e.target.value })}
-              placeholder='"LeoVantage transformed our school entire digital ecosystem..."'
-              required
-            />
+              <textarea
+                id="revQuote"
+                className="form-control"
+                rows="4"
+                value={formData.quote}
+                onChange={(e) => setFormData({ ...formData, quote: e.target.value })}
+                placeholder='"Enter genuine feedback from the client..."'
+                required
+              />
           </div>
 
           <div className="form-group">

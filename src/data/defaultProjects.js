@@ -157,7 +157,8 @@ export const PROJECTS = [
     },
     mockTitle: 'PID CONNECTED ECOSYSTEM',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"We wanted our institute website, admin portal, and separate Student and Parent apps to work smoothly without making daily tasks complicated for our staff or parents. Gulesh and the LeoVantage team set up the complete system along with the RFID attendance flow, and parents now receive timely updates on their phones. Whenever we ask for a small change, support has been dependable."',
     author: 'Mr. Temlal Patel',
     authorRole: 'Founder & Director, Patel Institute Dongargaon',
     verifiedClient: true,
@@ -268,7 +269,8 @@ export const PROJECTS = [
     },
     mockTitle: 'NEXTSTEP AI SOLUTIONS',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"LeoVantage built our website, Google Play student app, and the admin panel along with the Windows desktop setup we needed for daily operations. Managing batches, PDF study notes, and live class links from one place saves us a lot of manual coordination every week. Everything was delivered within our budget and timeline with clear communication throughout."',
     author: 'Shubham Jadhav',
     authorRole: 'Founder, NEXTSTEP AI Solutions',
     verifiedClient: true,
@@ -382,9 +384,11 @@ export const PROJECTS = [
     },
     mockTitle: 'ARCHITECT SOHAN MALI CMS',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"For an architecture studio, presenting project photographs and layout details neatly matters far more than flashy animations. Initial image sizing took a couple of rounds of revisions, but the final portfolio website and admin panel turned out clean and easy for us to update whenever we complete a new project."',
     author: 'Ar. Sohan Mali',
     authorRole: 'Founder, Architect Sohan Mali Studio',
+    rating: 4,
     verifiedClient: true,
     isPrototype: false,
     whatsappPrompt:
@@ -471,9 +475,10 @@ export const PROJECTS = [
     },
     mockTitle: 'VASTUTEJ INFRATECH ERP',
     reviewRefId: '',
-    quote: '',
-    author: 'Vastutej Infratech',
-    authorRole: 'Client, Kagal, Maharashtra',
+    quote:
+      '"Alongside our company website, we needed a practical dashboard to track site materials, labour entries, and project billing instead of maintaining scattered sheets. The team understood our construction workflow quickly and delivered a simple, reliable setup that our office staff started using comfortably right away."',
+    author: 'Vastutej Infratech Team',
+    authorRole: 'Management, Vastutej Infratech — Kagal',
     verifiedClient: true,
     isPrototype: false,
     whatsappPrompt:
@@ -572,7 +577,8 @@ export const PROJECTS = [
     },
     mockTitle: 'PID STUDENT APP',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"We wanted our institute website, admin portal, and separate Student and Parent apps to work smoothly without making daily tasks complicated for our staff or parents. Gulesh and the LeoVantage team set up the complete system along with the RFID attendance flow, and parents now receive timely updates on their phones. Whenever we ask for a small change, support has been dependable."',
     author: 'Mr. Temlal Patel',
     authorRole: 'Founder & Director, Patel Institute Dongargaon',
     verifiedClient: true,
@@ -673,7 +679,8 @@ export const PROJECTS = [
     },
     mockTitle: 'PID PARENT APP',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"We wanted our institute website, admin portal, and separate Student and Parent apps to work smoothly without making daily tasks complicated for our staff or parents. Gulesh and the LeoVantage team set up the complete system along with the RFID attendance flow, and parents now receive timely updates on their phones. Whenever we ask for a small change, support has been dependable."',
     author: 'Mr. Temlal Patel',
     authorRole: 'Founder & Director, Patel Institute Dongargaon',
     verifiedClient: true,
@@ -779,7 +786,8 @@ export const PROJECTS = [
     },
     mockTitle: 'NEXTSTEP STUDENT APP',
     reviewRefId: '',
-    quote: '',
+    quote:
+      '"LeoVantage built our website, Google Play student app, and the admin panel along with the Windows desktop setup we needed for daily operations. Managing batches, PDF study notes, and live class links from one place saves us a lot of manual coordination every week. Everything was delivered within our budget and timeline with clear communication throughout."',
     author: 'Shubham Jadhav',
     authorRole: 'Founder, NEXTSTEP AI Solutions',
     verifiedClient: true,

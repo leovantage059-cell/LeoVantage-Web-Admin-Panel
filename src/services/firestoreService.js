@@ -360,31 +360,116 @@ export async function updateReviewStatus(id, status, extra = {}) {
   });
 }
 
-export async function syncDefaultReviewsToFirestore(defaultReviews, existingReviews = []) {
-  const existingIds = new Set(existingReviews.map((r) => String(r.id)));
-  const existingNames = new Set(existingReviews.map((r) => String(r.name || '').trim().toLowerCase()));
+const LEGACY_PROTOTYPE_REVIEW_IDS = new Set([
+  'rev-1',
+  'rev-2',
+  'rev-3',
+  'rev-4',
+  'rev-5',
+  'rev-6',
+  'rev-7',
+  'rev-8',
+  'rev-9',
+  'rev-10'
+]);
+
+const LEGACY_PROTOTYPE_REVIEW_NAMES = new Set([
+  'anand kapoor',
+  'sneha mehta',
+  'vikram joshi',
+  'rohan deshmukh',
+  'manish nair',
+  'siddharth sen',
+  'radhika gupta',
+  'dr. k. swaminathan',
+  'tanmay bhattacharya',
+  'liam campbell',
+  'rajesh sharma',
+  'priya desai',
+  'vikram singh',
+  'meera nair',
+  'karan malhotra',
+  'rohan verma',
+  'neha gupta',
+  'amit patel'
+]);
+
+const LEGACY_PROTOTYPE_REVIEW_TERMS = [
+  'pid academy',
+  'vp product, nextstep',
+  'nextstep academy',
+  'student retention jumped by 35%',
+  'cut administrative queries by 70%',
+  'hisaab',
+  'boltshift',
+  'spherix',
+  'medicore',
+  'savor bistro',
+  'haven realty',
+  'aura botanicals',
+  'pulse media',
+  'pulse city daily',
+  'global client',
+  'silicon valley engineering team',
+  'checkout conversion jumped',
+  'sample placeholder'
+];
+
+export function isLegacyPrototypeReview(rev) {
+  if (!rev) return false;
+  const id = String(rev.id || '').trim().toLowerCase();
+  if (LEGACY_PROTOTYPE_REVIEW_IDS.has(id)) return true;
+  const name = String(rev.name || '').trim().toLowerCase();
+  if (LEGACY_PROTOTYPE_REVIEW_NAMES.has(name)) return true;
+  const combined = `${rev.role || ''} ${rev.project || ''} ${rev.quote || ''}`.toLowerCase();
+  return LEGACY_PROTOTYPE_REVIEW_TERMS.some((term) => combined.includes(term));
+}
+
+export async function syncDefaultReviewsToFirestore(defaultReviews, existingReviews = [], cleanLegacy = false) {
+  let removedCount = 0;
+  if (cleanLegacy) {
+    for (const existing of existingReviews) {
+      if (isLegacyPrototypeReview(existing)) {
+        await deleteDoc(doc(db, 'reviews', String(existing.id)));
+        removedCount++;
+      }
+    }
+  }
+
+  const remaining = cleanLegacy
+    ? existingReviews.filter((r) => !isLegacyPrototypeReview(r))
+    : existingReviews;
+  const existingIds = new Set(remaining.map((r) => String(r.id)));
+  const existingNames = new Set(remaining.map((r) => String(r.name || '').trim().toLowerCase()));
   let createdCount = 0;
 
   for (const rev of defaultReviews) {
     const targetId = String(rev.docId || `rev-${rev.id}`);
     const normalizedName = String(rev.name || '').trim().toLowerCase();
-    if (existingIds.has(targetId) || (normalizedName && existingNames.has(normalizedName))) continue;
-    await setDoc(doc(db, 'reviews', targetId), {
-      name: rev.name,
-      role: rev.role,
-      initials: rev.initials,
-      project: rev.project,
-      stars: rev.stars,
-      quote: rev.quote,
-      order: rev.order,
-      status: 'Published',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
+    if (!cleanLegacy && (existingIds.has(targetId) || (normalizedName && existingNames.has(normalizedName)))) {
+      continue;
+    }
+    await setDoc(
+      doc(db, 'reviews', targetId),
+      {
+        name: rev.name,
+        role: rev.role,
+        initials: rev.initials,
+        project: rev.project,
+        projectSlug: rev.projectSlug || '',
+        stars: rev.stars,
+        quote: rev.quote,
+        order: rev.order,
+        status: 'Published',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
     createdCount++;
   }
 
-  return createdCount;
+  return { createdCount, removedCount };
 }
 
 export async function deleteReview(id) {
