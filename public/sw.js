@@ -1,15 +1,14 @@
 /**
- * LeoVantage Admin OS — Standalone PWA Service Worker
+ * LeoVantage Admin OS — Standalone PWA Service Worker (v2)
  *
  * 1. Enables true full-screen standalone WebAPK installation on Android Chrome
  *    and desktop Chrome/Edge (zero top browser URL/link bar).
  * 2. Uses clean network-first passthrough so Firebase real-time data & API calls
  *    are always fresh, with an offline fallback shell for navigation requests.
- * 3. Handles system OS popup notification clicks on Phone & PC to focus the app
- *    and navigate directly to the relevant section (Inquiries, Reviews, Projects).
+ * 3. Dispatches and handles native OS popup notifications on Android Phone & PC.
  */
 
-const CACHE_NAME = 'lvws-admin-pwa-v1';
+const CACHE_NAME = 'lvws-admin-pwa-v2';
 const CORE_SHELL = [
   '/',
   '/site.webmanifest',
@@ -45,12 +44,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Never intercept cross-origin Firebase, Cloudinary, Google Auth, or /api/ routes
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Network-first for navigation requests so Admin OS is always fresh
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).catch(() => caches.match('/'))
@@ -58,7 +55,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback for same-origin static assets & icons
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -70,6 +66,16 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(req))
   );
+});
+
+// Allow client page to delegate showNotification directly to the active Service Worker
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'LV_SHOW_NOTIFICATION') return;
+
+  const title = String(data.title || 'LeoVantage Admin OS');
+  const options = data.options || {};
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {

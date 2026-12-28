@@ -161,9 +161,54 @@ export async function requestBrowserNotificationPermission() {
 }
 
 /**
+ * Ensure /sw.js is registered and active — required on Android Chrome / WebAPK
+ * because Android strictly forbids `new Notification()` and requires
+ * `ServiceWorkerRegistration.showNotification()`.
+ */
+export async function ensureActiveServiceWorker() {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+
+  try {
+    let reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) {
+      reg = await navigator.serviceWorker.getRegistration();
+    }
+    if (!reg) {
+      reg = await navigator.serviceWorker.register('/sw.js', {
+        scope: '/',
+        updateViaCache: 'none'
+      });
+    }
+    if (reg?.active) {
+      return reg;
+    }
+
+    const readyReg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(reg || null), 4000))
+    ]);
+    return readyReg || reg || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getServiceWorkerReadyStatus() {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return 'unsupported';
+  }
+  const reg = await ensureActiveServiceWorker();
+  if (reg?.active) return 'active';
+  if (reg?.installing || reg?.waiting) return 'activating';
+  return 'inactive';
+}
+
+/**
  * Show a native OS / Android PWA popup notification.
- * Uses Service Worker showNotification() first so Android Chrome displays
- * heads-up tray notifications properly, with desktop Notification fallback.
+ * Uses active Service Worker showNotification() first (mandatory on Android Chrome),
+ * then SW postMessage fallback, then desktop Web Notification constructor fallback.
  */
 export async function dispatchSystemPopupNotification({
   title,
@@ -173,8 +218,12 @@ export async function dispatchSystemPopupNotification({
   itemId = '',
   onClickFallback
 }) {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  if (Notification.permission !== 'granted') return false;
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return { ok: false, method: 'none', reason: 'Notifications API not supported in this browser.' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { ok: false, method: 'none', reason: `Notification permission is "${Notification.permission}".` };
+  }
 
   const options = {
     body: String(body || '').slice(0, 180),
@@ -182,20 +231,26 @@ export async function dispatchSystemPopupNotification({
     badge: '/favicon-48x48.png',
     tag,
     renotify: true,
-    vibrate: [110, 50, 140],
+    silent: false,
+    timestamp: Date.now(),
+    vibrate: [140, 60, 160],
     data: { view, itemId }
   };
 
+  let swError = '';
   try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, options);
-        return true;
-      }
+    const reg = await ensureActiveServiceWorker();
+    if (reg && reg.active && typeof reg.showNotification === 'function') {
+      await reg.showNotification(title, options);
+      return { ok: true, method: 'service-worker', reason: '' };
     }
-  } catch {
-    // Fall through to standard Web Notification constructor
+    if (reg && reg.active) {
+      reg.active.postMessage({ type: 'LV_SHOW_NOTIFICATION', title, options });
+      return { ok: true, method: 'sw-message', reason: '' };
+    }
+    swError = 'Service Worker is not active yet.';
+  } catch (err) {
+    swError = err?.message || 'Service Worker showNotification failed.';
   }
 
   try {
@@ -207,9 +262,13 @@ export async function dispatchSystemPopupNotification({
       }
       notif.close();
     };
-    return true;
-  } catch {
-    return false;
+    return { ok: true, method: 'web-notification', reason: '' };
+  } catch (err) {
+    return {
+      ok: false,
+      method: 'none',
+      reason: swError || err?.message || 'Unable to show system notification on this device.'
+    };
   }
 }
 

@@ -19,6 +19,7 @@ export default function NotificationsView({
   unreadCount = 0,
   prefs,
   permissionStatus,
+  swStatus = 'checking',
   onToggleSound,
   onTogglePopup,
   onRequestPermission,
@@ -107,7 +108,7 @@ export default function NotificationsView({
               <div className="notif-control-title">Phone &amp; PC System Popups</div>
               <div className="notif-control-desc">
                 {permissionStatus === 'granted'
-                  ? 'OS popups enabled — Android PWA & desktop banners active'
+                  ? `OS popups enabled (Service Worker: ${swStatus === 'active' ? 'Active ✓' : swStatus}). On Android, if banner only shows in tray, enable "Pop on screen" in Android Settings → Apps → LeoVantage → Notifications.`
                   : permissionStatus === 'denied'
                     ? 'Blocked in browser settings — allow notifications for this site in Chrome Site Settings'
                     : permissionStatus === 'unsupported'

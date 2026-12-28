@@ -37,6 +37,7 @@ import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
   dispatchSystemPopupNotification,
+  getServiceWorkerReadyStatus,
   loadNotificationPrefs,
   saveNotificationPrefs,
   loadReadNotificationIds,
@@ -114,6 +115,7 @@ function AdminShell() {
   // Real-Time Notification Center State
   const [notifPrefs, setNotifPrefs] = useState(loadNotificationPrefs);
   const [notifPermission, setNotifPermission] = useState(getBrowserNotificationPermission);
+  const [swStatus, setSwStatus] = useState('checking');
   const [readNotifIds, setReadNotifIds] = useState(loadReadNotificationIds);
   const [liveEvents, setLiveEvents] = useState([]);
   const [activePopups, setActivePopups] = useState([]);
@@ -156,6 +158,7 @@ function AdminShell() {
   // Unlock Web Audio on first user interaction + listen for PWA install prompt & SW notification clicks
   useEffect(() => {
     const stopAudioPrime = primeNotificationAudio();
+    getServiceWorkerReadyStatus().then((status) => setSwStatus(status)).catch(() => setSwStatus('inactive'));
 
     const handleInstallPrompt = (e) => {
       e.preventDefault();
@@ -219,7 +222,7 @@ function AdminShell() {
       playStudioNotificationSound(entry.kind);
     }
     if (prefs.popupEnabled) {
-      dispatchSystemPopupNotification({
+      return dispatchSystemPopupNotification({
         title: entry.title,
         body: entry.body,
         tag: entry.id,
@@ -230,6 +233,7 @@ function AdminShell() {
         }
       });
     }
+    return Promise.resolve({ ok: false, method: 'paused', reason: 'System popups are paused.' });
   }, []);
 
   // Subscribe to collections only when authenticated as Admin
@@ -448,14 +452,20 @@ function AdminShell() {
     const result = await requestBrowserNotificationPermission();
     setNotifPermission(result);
     if (result === 'granted') {
-      showToast('Phone & PC popup notifications enabled!', 'success');
+      const nextStatus = await getServiceWorkerReadyStatus();
+      setSwStatus(nextStatus);
       playStudioNotificationSound('update');
-      dispatchSystemPopupNotification({
+      const res = await dispatchSystemPopupNotification({
         title: 'LeoVantage Admin OS Alerts Enabled',
         body: 'You will now receive instant popups for new website inquiries and review approvals.',
-        tag: 'lvws-enabled',
+        tag: `lvws-enabled-${Date.now()}`,
         view: 'notifications'
       });
+      if (res?.ok) {
+        showToast('Phone & PC popup notifications enabled!', 'success');
+      } else {
+        showToast(`Permission granted, but OS popup returned: ${res?.reason || 'Check Android notification settings'}`, 'error');
+      }
     } else if (result === 'denied') {
       showToast('Notifications blocked in Chrome. Enable them in Site Settings to get OS popups.', 'error');
     }
@@ -467,7 +477,9 @@ function AdminShell() {
       perm = await requestBrowserNotificationPermission();
       setNotifPermission(perm);
     }
-    triggerLiveNotification({
+    const nextStatus = await getServiceWorkerReadyStatus();
+    setSwStatus(nextStatus);
+    const res = await triggerLiveNotification({
       id: `test-${Date.now()}`,
       kind,
       title:
@@ -481,6 +493,13 @@ function AdminShell() {
       view: kind === 'review' ? 'reviews' : 'inquiries',
       actionLabel: kind === 'review' ? 'Review & Approve' : 'Open Brief'
     });
+    if (perm === 'granted' && notifPrefsRef.current.popupEnabled) {
+      if (res?.ok) {
+        showToast(`System popup dispatched (${res.method}). Check notification shade!`, 'success');
+      } else if (res?.reason) {
+        showToast(`OS popup blocked: ${res.reason}`, 'error');
+      }
+    }
   };
 
   const handleQuickAdd = (type) => {
@@ -585,6 +604,7 @@ function AdminShell() {
             unreadCount={unreadNotificationsCount}
             prefs={notifPrefs}
             permissionStatus={notifPermission}
+            swStatus={swStatus}
             onToggleSound={handleToggleSound}
             onTogglePopup={handleTogglePopup}
             onRequestPermission={handleRequestNotifPermission}
