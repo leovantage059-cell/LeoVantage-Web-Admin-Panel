@@ -394,7 +394,8 @@ export default function ReviewsView({ reviews = [], showToast }) {
             </div>
           </div>
         ) : (
-          <div className="reviews-table-wrap">
+          <>
+          <div className="reviews-table-wrap desktop-table-only">
             <table className="data-table reviews-table">
               <colgroup>
                 <col className="col-review-client" />
@@ -516,6 +517,97 @@ export default function ReviewsView({ reviews = [], showToast }) {
               </tbody>
             </table>
           </div>
+
+          {/* Dedicated Mobile Phone Review Moderation Cards */}
+          <div className="mobile-record-list mobile-cards-only">
+            {filteredReviews.map((r) => {
+              const status = r.status || 'Published';
+              return (
+                <article key={r.id} className="mobile-record-card is-padded">
+                  <div className="mobile-record-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <div className="admin-avatar review-client-avatar" style={{ flexShrink: 0 }}>
+                        {r.initials || 'C'}
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 className="mobile-record-title">{r.name}</h3>
+                        <div className="mobile-record-sub">{r.role || 'Verified Client'}</div>
+                      </div>
+                    </div>
+                    <span className={`badge badge-${status.toLowerCase()}`} style={{ flexShrink: 0 }}>
+                      {status}
+                    </span>
+                  </div>
+
+                  <div className="mobile-record-chips">
+                    <span className="mobile-meta-chip is-stars">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Star
+                          key={i}
+                          size={11}
+                          fill={i < (r.stars || 5) ? 'var(--status-amber)' : 'none'}
+                          color={i < (r.stars || 5) ? 'var(--status-amber)' : 'var(--text-muted)'}
+                          strokeWidth={1.6}
+                        />
+                      ))}
+                      <strong>{r.stars || 5}.0</strong>
+                    </span>
+                    {r.project && <span className="mobile-meta-chip">{r.project}</span>}
+                    {r.source === 'Website Review Form' && (
+                      <span className="mobile-meta-chip is-highlight">Website Submission</span>
+                    )}
+                  </div>
+
+                  <blockquote className="mobile-review-quote">
+                    {r.quote || ''}
+                  </blockquote>
+
+                  <div className="mobile-record-actions">
+                    {status !== 'Published' && (
+                      <button
+                        type="button"
+                        className="btn btn-lime btn-sm"
+                        style={{ flex: '1 1 120px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                        onClick={() => handleApprove(r)}
+                      >
+                        <ApproveActionIcon />
+                        <span>Approve</span>
+                      </button>
+                    )}
+                    {status === 'Pending' && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                        onClick={() => handleReject(r)}
+                      >
+                        <RejectActionIcon />
+                        <span>Reject</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-navy btn-sm"
+                      style={{ flex: status === 'Published' ? 1 : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                      onClick={() => handleOpenEdit(r)}
+                    >
+                      <EditActionIcon />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      onClick={() => handleDelete(r)}
+                      aria-label={`Delete review from ${r.name}`}
+                    >
+                      <DeleteActionIcon />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 

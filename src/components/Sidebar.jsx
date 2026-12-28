@@ -4,6 +4,7 @@ import { useTheme } from '../context/ThemeContext';
 import Logo from './Logo';
 import {
   LayoutDashboard,
+  Bell,
   CheckSquare,
   Calendar,
   Sparkles,
@@ -22,10 +23,19 @@ import {
   BarChart3,
   Milestone,
   LogOut,
+  Download,
   X
 } from 'lucide-react';
 
-export default function Sidebar({ currentView, setCurrentView, counts = {}, mobileOpen, setMobileOpen }) {
+export default function Sidebar({
+  currentView,
+  setCurrentView,
+  counts = {},
+  mobileOpen,
+  setMobileOpen,
+  canInstallPwa = false,
+  onInstallPwa
+}) {
   const { adminProfile, logout } = useAuth();
   const { theme } = useTheme();
 
@@ -39,6 +49,13 @@ export default function Sidebar({ currentView, setCurrentView, counts = {}, mobi
       title: 'CORE STUDIO',
       items: [
         { key: 'dashboard', label: 'Dashboard Overview', icon: LayoutDashboard },
+        {
+          key: 'notifications',
+          label: 'Notifications',
+          icon: Bell,
+          count: counts.unreadNotifications > 0 ? counts.unreadNotifications : null,
+          highlight: counts.unreadNotifications > 0
+        },
         { key: 'tasks', label: 'Tasks & Sprints', icon: CheckSquare, count: counts.tasks },
         { key: 'calendar', label: 'Editorial & Delivery', icon: Calendar },
       ]
@@ -132,6 +149,18 @@ export default function Sidebar({ currentView, setCurrentView, counts = {}, mobi
       </div>
 
       <div className="sidebar-footer">
+        {canInstallPwa && (
+          <button
+            type="button"
+            className="btn btn-lime btn-sm"
+            onClick={onInstallPwa}
+            style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '2px' }}
+          >
+            <Download size={14} />
+            <span>Install Studio App</span>
+          </button>
+        )}
+
         <div className="sidebar-status-box">
           <div className="sidebar-status-pill">
             <span className="pulse-dot" />

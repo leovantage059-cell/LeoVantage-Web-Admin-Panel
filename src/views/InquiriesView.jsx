@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Inbox, Sparkles } from 'lucide-react';
+import { Inbox, Sparkles, Mail, MessageCircle, Trash2 } from 'lucide-react';
 import Drawer from '../components/Drawer';
 import { 
   updateInquiryStatus, 
@@ -160,7 +160,8 @@ export default function InquiriesView({ inquiries = [], showToast, setCurrentVie
             </p>
           </div>
         ) : (
-          <div className="table-container" style={{ border: 'none' }}>
+          <>
+          <div className="table-container desktop-table-only" style={{ border: 'none' }}>
             <table className="data-table">
               <thead>
                 <tr>
@@ -229,6 +230,91 @@ export default function InquiriesView({ inquiries = [], showToast, setCurrentVie
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Phone Lead Cards */}
+          <div className="mobile-record-list mobile-cards-only">
+            {filteredInquiries.map((inq) => {
+              const waDigits = String(inq.phone || '').replace(/\D/g, '');
+              return (
+                <article key={inq.id} className="mobile-record-card is-padded">
+                  <div className="mobile-record-head">
+                    <div style={{ minWidth: 0 }}>
+                      <h3 className="mobile-record-title">{inq.name}</h3>
+                      <div className="mobile-record-sub">
+                        {formatDate(inq.createdAt || inq.submittedAt)}
+                      </div>
+                    </div>
+                    <select
+                      value={inq.status || 'New'}
+                      onChange={(e) => handleStatusChange(inq.id, e.target.value)}
+                      className={`badge badge-${(inq.status || 'new').toLowerCase().replace(' ', '-')}`}
+                      style={{ cursor: 'pointer', outline: 'none', flexShrink: 0 }}
+                      aria-label={`Status for ${inq.name}`}
+                    >
+                      <option value="New">New</option>
+                      <option value="Contacted">Contacted</option>
+                      <option value="Qualified">Qualified</option>
+                      <option value="Proposal Sent">Proposal Sent</option>
+                      <option value="Converted">Converted</option>
+                      <option value="Closed">Closed</option>
+                    </select>
+                  </div>
+
+                  <div className="mobile-record-chips">
+                    <span className="mobile-meta-chip">{inq.service || 'Custom Web Dev'}</span>
+                    {inq.budget && <span className="mobile-meta-chip is-highlight">{inq.budget}</span>}
+                    {inq.timeline && <span className="mobile-meta-chip">{inq.timeline}</span>}
+                  </div>
+
+                  {inq.message && (
+                    <p className="mobile-record-desc">{inq.message}</p>
+                  )}
+
+                  <div className="mobile-contact-row">
+                    {inq.email && (
+                      <a href={`mailto:${inq.email}`} className="mobile-contact-pill">
+                        <Mail size={13} />
+                        <span>{inq.email}</span>
+                      </a>
+                    )}
+                    {waDigits.length >= 10 && (
+                      <a
+                        href={`https://wa.me/${waDigits.length === 10 ? `91${waDigits}` : waDigits}?text=${encodeURIComponent(
+                          `Hi ${inq.name}, thanks for contacting LeoVantage Web Studio regarding ${inq.service || 'your project'}.`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mobile-contact-pill is-wa"
+                      >
+                        <MessageCircle size={13} />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="mobile-record-actions">
+                    <button
+                      type="button"
+                      className="btn btn-navy btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => handleOpenDrawer(inq)}
+                    >
+                      View Full Brief
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      onClick={() => handleDelete(inq)}
+                      aria-label={`Delete inquiry from ${inq.name}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 
@@ -266,15 +352,15 @@ export default function InquiriesView({ inquiries = [], showToast, setCurrentVie
             {/* Top Contact Card */}
             <div
               style={{
-                background: 'var(--brand-navy-secondary)',
+                background: 'var(--bg-card-muted)',
                 padding: '16px',
                 borderRadius: 'var(--radius-md)',
-                marginBottom: '20px',
+                marginBottom: '18px',
                 border: '1px solid var(--border-subtle)'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+                <span style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
                   {selectedInquiry.name}
                 </span>
                 <span className={`badge badge-${(selectedInquiry.status || 'new').toLowerCase().replace(' ', '-')}`}>
@@ -282,37 +368,58 @@ export default function InquiriesView({ inquiries = [], showToast, setCurrentVie
                 </span>
               </div>
 
-              <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <div>Email: <a href={`mailto:${selectedInquiry.email}`} style={{ color: 'var(--brand-lime)' }}>{selectedInquiry.email}</a></div>
-                {selectedInquiry.phone && <div>Phone: <a href={`tel:${selectedInquiry.phone}`} style={{ color: 'var(--text-main)' }}>{selectedInquiry.phone}</a></div>}
+              <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div>Email: <a href={`mailto:${selectedInquiry.email}`} style={{ color: 'var(--status-blue)', fontWeight: 600 }}>{selectedInquiry.email}</a></div>
+                {selectedInquiry.phone && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span>Phone: <strong style={{ color: 'var(--text-main)' }}>{selectedInquiry.phone}</strong></span>
+                    {String(selectedInquiry.phone).replace(/\D/g, '').length >= 10 && (
+                      <a
+                        href={`https://wa.me/${
+                          String(selectedInquiry.phone).replace(/\D/g, '').length === 10
+                            ? `91${String(selectedInquiry.phone).replace(/\D/g, '')}`
+                            : String(selectedInquiry.phone).replace(/\D/g, '')
+                        }?text=${encodeURIComponent(
+                          `Hi ${selectedInquiry.name}, thanks for contacting LeoVantage Web Studio regarding ${selectedInquiry.service || 'your project'}.`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mobile-contact-pill is-wa"
+                      >
+                        <MessageCircle size={12} />
+                        <span>Reply on WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
+                )}
                 <div>Submitted: {formatDate(selectedInquiry.createdAt || selectedInquiry.submittedAt)}</div>
               </div>
             </div>
 
             {/* Scope Details */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '20px' }}>
-              <div style={{ background: 'rgba(255, 255, 255, 0.03)', padding: '12px', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Service</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-main)' }}>{selectedInquiry.service}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '18px' }}>
+              <div style={{ background: 'var(--bg-card-muted)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '3px' }}>Service</div>
+                <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)' }}>{selectedInquiry.service || 'Custom Build'}</div>
               </div>
-              <div style={{ background: 'rgba(255, 255, 255, 0.03)', padding: '12px', borderRadius: 'var(--radius-sm)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Budget Range</div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--brand-lime)' }}>{selectedInquiry.budget || 'Unspecified'}</div>
+              <div style={{ background: 'var(--bg-card-muted)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '3px' }}>Budget Range</div>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--status-green)' }}>{selectedInquiry.budget || 'Unspecified'}</div>
               </div>
             </div>
 
             {/* Project Overview Message */}
-            <div style={{ marginBottom: '24px' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
+            <div style={{ marginBottom: '22px' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
                 Project Overview &amp; Goals
               </div>
               <div
                 style={{
-                  background: 'var(--surface-deep)',
-                  padding: '16px',
+                  background: 'var(--bg-card-muted)',
+                  padding: '15px',
                   borderRadius: 'var(--radius-md)',
                   color: 'var(--text-main)',
-                  fontSize: '0.9rem',
+                  fontSize: '0.88rem',
                   lineHeight: '1.6',
                   whiteSpace: 'pre-wrap',
                   border: '1px solid var(--border-subtle)'

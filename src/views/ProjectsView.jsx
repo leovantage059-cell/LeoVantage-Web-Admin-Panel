@@ -834,7 +834,8 @@ export default function ProjectsView({
             </div>
           </div>
         ) : (
-          <div className="table-container" style={{ border: 'none' }}>
+          <>
+          <div className="table-container desktop-table-only" style={{ border: 'none' }}>
             <table className="data-table">
               <thead>
                 <tr>
@@ -976,6 +977,98 @@ export default function ProjectsView({
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Phone Card Layout */}
+          <div className="mobile-record-list mobile-cards-only">
+            {filteredProjects.map((p) => {
+              const galleryCount = Array.isArray(p.gallery) ? p.gallery.length : 0;
+              const playCount = Array.isArray(p.playStoreUrls) ? p.playStoreUrls.length : 0;
+              const thumb = p.coverImage || p.image || '';
+              const typeLabel =
+                p.projectType === 'product'
+                  ? 'Play Store'
+                  : p.projectType === 'rd'
+                    ? 'R&D'
+                    : p.parentProjectId
+                      ? 'Client App'
+                      : 'Client';
+              return (
+                <article key={p.id} className="mobile-record-card">
+                  <div className="mobile-record-media">
+                    {thumb ? (
+                      <img src={thumb} alt={p.title} loading="lazy" />
+                    ) : (
+                      <div className="mobile-record-media-fallback">
+                        <ImageIcon size={22} />
+                      </div>
+                    )}
+                    <div className="mobile-record-media-badges">
+                      <span className="mobile-media-pill">#{p.order ?? 0} · {typeLabel}</span>
+                      <span className={`badge badge-${(p.status || 'published').toLowerCase()}`}>
+                        {p.status || 'Published'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mobile-record-body">
+                    <div className="mobile-record-head">
+                      <h3 className="mobile-record-title">{p.title}</h3>
+                      {p.featured && (
+                        <span className="badge badge-published" style={{ fontSize: '0.66rem', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                          <Star size={10} fill="currentColor" /> Flagship
+                        </span>
+                      )}
+                    </div>
+                    <div className="mobile-record-sub">
+                      /work/{p.id}
+                      {p.pricingGuide?.startingRange ? ` • ${p.pricingGuide.startingRange}` : ''}
+                    </div>
+                    <div className="mobile-record-chips">
+                      <span className="mobile-meta-chip">{galleryCount} graphics</span>
+                      <span className="mobile-meta-chip">{(p.stats || []).length} stats</span>
+                      <span className="mobile-meta-chip">{p.liveUrl ? 'Live URL ✓' : 'No Web URL'}</span>
+                      {playCount > 0 && <span className="mobile-meta-chip">{playCount} Play</span>}
+                    </div>
+                    <div className="mobile-record-actions">
+                      <button
+                        type="button"
+                        className="btn btn-navy btn-sm"
+                        style={{ flex: '1 1 110px' }}
+                        onClick={() => handleOpenEdit(p)}
+                      >
+                        Edit Project
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => handleTogglePublish(p)}
+                      >
+                        {p.status === 'Published' ? 'Unpublish' : 'Publish'}
+                      </button>
+                      <a
+                        href={`${WEBSITE_BASE}/work/${p.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-outline btn-sm"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      >
+                        <ExternalLink size={12} />
+                        <span>Live</span>
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleDelete(p)}
+                        aria-label={`Delete ${p.title}`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 

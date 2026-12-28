@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 
@@ -6,9 +6,12 @@ import { ThemeProvider } from './context/ThemeContext';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import ToastContainer from './components/ToastContainer';
+import LiveAlertPopup from './components/LiveAlertPopup';
+import MobileBottomNav from './components/MobileBottomNav';
 
 // Views
 import DashboardView from './views/DashboardView';
+import NotificationsView from './views/NotificationsView';
 import HeroEditorView from './views/HeroEditorView';
 import ProjectsView from './views/ProjectsView';
 import PrototypesView from './views/PrototypesView';
@@ -26,6 +29,19 @@ import NotesCallsView from './views/NotesCallsView';
 import ReportsView from './views/ReportsView';
 import SettingsView from './views/SettingsView';
 import LoginView from './views/LoginView';
+
+// Notification Engine
+import {
+  primeNotificationAudio,
+  playStudioNotificationSound,
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  dispatchSystemPopupNotification,
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+  loadReadNotificationIds,
+  saveReadNotificationIds
+} from './utils/notificationEngine';
 
 // Real-time Firestore subscriptions
 import {
@@ -47,24 +63,70 @@ import {
   subscribeCallRecords
 } from './services/firestoreService';
 
+function getInitialViewFromQuery() {
+  if (typeof window === 'undefined') return 'dashboard';
+  try {
+    const view = new URLSearchParams(window.location.search).get('view');
+    const validViews = new Set([
+      'dashboard', 'notifications', 'hero', 'projects', 'prototypes',
+      'services', 'team', 'reviews', 'faqs', 'inquiries', 'clients',
+      'delivery', 'tasks', 'finance', 'documents', 'notes_calls', 'reports', 'settings'
+    ]);
+    if (view && validViews.has(view)) return view;
+  } catch {
+    // Ignore invalid URL query
+  }
+  return 'dashboard';
+}
+
+function getDocTimestampMs(docObj) {
+  if (docObj?.createdAt?.seconds) return docObj.createdAt.seconds * 1000;
+  if (docObj?.updatedAt?.seconds) return docObj.updatedAt.seconds * 1000;
+  if (docObj?.submittedAt) {
+    const parsed = Date.parse(docObj.submittedAt);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
 function AdminShell() {
   const { currentUser, isAdmin, loading: authLoading } = useAuth();
-  const [currentView, setCurrentView] = useState('dashboard');
+  const [currentView, setCurrentView] = useState(getInitialViewFromQuery);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Standalone PWA install prompt state
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+
   // Toast Notification System
   const [toasts, setToasts] = useState([]);
-  const showToast = (message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success') => {
     const id = Date.now().toString() + Math.random().toString().slice(2, 6);
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
-  };
+  }, []);
   const dismissToast = (id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
+
+  // Real-Time Notification Center State
+  const [notifPrefs, setNotifPrefs] = useState(loadNotificationPrefs);
+  const [notifPermission, setNotifPermission] = useState(getBrowserNotificationPermission);
+  const [readNotifIds, setReadNotifIds] = useState(loadReadNotificationIds);
+  const [liveEvents, setLiveEvents] = useState([]);
+  const [activePopups, setActivePopups] = useState([]);
+
+  const notifPrefsRef = useRef(notifPrefs);
+  useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
+
+  // Baseline trackers so initial snapshot load doesn't spam sound/popups
+  const seenInquiryIdsRef = useRef(null);
+  const seenReviewIdsRef = useRef(null);
+  const seenProjectUpdatedRef = useRef(null);
 
   // Real-time Data Stores
   const [projects, setProjects] = useState([]);
@@ -91,21 +153,175 @@ function AdminShell() {
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
 
+  // Unlock Web Audio on first user interaction + listen for PWA install prompt & SW notification clicks
+  useEffect(() => {
+    const stopAudioPrime = primeNotificationAudio();
+
+    const handleInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      showToast('LeoVantage Admin OS installed as a standalone app!', 'success');
+    };
+    window.addEventListener('beforeinstallprompt', handleInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    const handleSwMessage = (event) => {
+      if (event.data?.type === 'LV_NOTIFICATION_CLICK' && event.data.view) {
+        setCurrentView(event.data.view);
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      stopAudioPrime();
+      window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, [showToast]);
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+      }
+    } catch {
+      // Ignore install prompt cancellation
+    }
+  };
+
+  const triggerLiveNotification = useCallback((eventItem) => {
+    const entry = {
+      ...eventItem,
+      timestamp: eventItem.timestamp || Date.now()
+    };
+
+    setLiveEvents((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)].slice(0, 60));
+
+    // In-app floating popup banner (auto-dismiss after 9s)
+    setActivePopups((prev) => [entry, ...prev.filter((p) => p.id !== entry.id)].slice(0, 3));
+    setTimeout(() => {
+      setActivePopups((prev) => prev.filter((p) => p.id !== entry.id));
+    }, 9000);
+
+    const prefs = notifPrefsRef.current;
+    if (prefs.soundEnabled) {
+      playStudioNotificationSound(entry.kind);
+    }
+    if (prefs.popupEnabled) {
+      dispatchSystemPopupNotification({
+        title: entry.title,
+        body: entry.body,
+        tag: entry.id,
+        view: entry.view,
+        itemId: entry.itemId,
+        onClickFallback: (targetView) => {
+          if (targetView) setCurrentView(targetView);
+        }
+      });
+    }
+  }, []);
+
   // Subscribe to collections only when authenticated as Admin
   useEffect(() => {
     if (!isAdmin) return;
 
     const unsubs = [
-      subscribeProjects(setProjects, (err) => {
-        showToast(`Failed to load projects from Firebase: ${err.message}`, 'error');
-      }),
+      subscribeProjects(
+        (items) => {
+          setProjects(items);
+          if (seenProjectUpdatedRef.current === null) {
+            const map = new Map();
+            items.forEach((p) => map.set(p.id, p.updatedAt?.seconds || 0));
+            seenProjectUpdatedRef.current = map;
+          } else {
+            const prevMap = seenProjectUpdatedRef.current;
+            items.forEach((p) => {
+              const nextTs = p.updatedAt?.seconds || 0;
+              if (!prevMap.has(p.id)) {
+                prevMap.set(p.id, nextTs);
+                triggerLiveNotification({
+                  id: `proj-add-${p.id}-${nextTs}`,
+                  kind: 'update',
+                  title:
+                    p.projectType === 'prototype'
+                      ? `Prototype Synced: ${p.title}`
+                      : `Project Synced: ${p.title}`,
+                  body: 'Live website portfolio feed updated in Firestore.',
+                  view: p.projectType === 'prototype' ? 'prototypes' : 'projects',
+                  itemId: p.id,
+                  actionLabel: p.projectType === 'prototype' ? 'View Prototypes' : 'View Projects'
+                });
+              } else {
+                prevMap.set(p.id, nextTs);
+              }
+            });
+          }
+        },
+        (err) => {
+          showToast(`Failed to load projects from Firebase: ${err.message}`, 'error');
+        }
+      ),
       subscribeServices(setServices),
       subscribePricingPackages(setPricingPackages),
       subscribeTeamMembers(setTeamMembers),
-      subscribeReviews(setReviews),
+      subscribeReviews((items) => {
+        setReviews(items);
+        if (seenReviewIdsRef.current === null) {
+          seenReviewIdsRef.current = new Set(items.map((r) => r.id));
+        } else {
+          items.forEach((rev) => {
+            if (!seenReviewIdsRef.current.has(rev.id)) {
+              seenReviewIdsRef.current.add(rev.id);
+              const isPending = (rev.status || 'Published') === 'Pending';
+              triggerLiveNotification({
+                id: `rev-${rev.id}`,
+                kind: 'review',
+                title: isPending
+                  ? `Review Awaiting Approval: ${rev.name}`
+                  : `New Client Review: ${rev.name}`,
+                body: `${rev.stars || 5}★ • ${rev.project || 'Client Feedback'} — ${String(rev.quote || '').slice(0, 90)}`,
+                view: 'reviews',
+                itemId: rev.id,
+                actionLabel: isPending ? 'Review & Approve' : 'View Review'
+              });
+            }
+          });
+        }
+      }),
       subscribeFaqs(setFaqs),
       subscribeProcessSteps(setProcessSteps),
-      subscribeInquiries(setInquiries),
+      subscribeInquiries((items) => {
+        setInquiries(items);
+        if (seenInquiryIdsRef.current === null) {
+          seenInquiryIdsRef.current = new Set(items.map((i) => i.id));
+        } else {
+          items.forEach((inq) => {
+            if (!seenInquiryIdsRef.current.has(inq.id)) {
+              seenInquiryIdsRef.current.add(inq.id);
+              triggerLiveNotification({
+                id: `inq-${inq.id}`,
+                kind: 'inquiry',
+                title: `New Inquiry: ${inq.name || 'Website Visitor'}`,
+                body: `${inq.service || 'Project Brief'}${inq.budget ? ` • ${inq.budget}` : ''}${inq.message ? ` — ${String(inq.message).slice(0, 80)}` : ''}`,
+                view: 'inquiries',
+                itemId: inq.id,
+                actionLabel: 'Open Brief'
+              });
+            }
+          });
+        }
+      }),
       subscribeClients(setClients),
       subscribeDeliveryProjects(setDeliveryProjects),
       subscribeTasks(setTasks),
@@ -121,7 +337,151 @@ function AdminShell() {
         if (typeof unsub === 'function') unsub();
       });
     };
-  }, [isAdmin]);
+  }, [isAdmin, showToast, triggerLiveNotification]);
+
+  // Build unified Notification Center feed (live events + pending reviews + new inquiries)
+  const allNotifications = useMemo(() => {
+    const byId = new Map();
+
+    liveEvents.forEach((ev) => {
+      byId.set(ev.id, ev);
+    });
+
+    inquiries
+      .filter((i) => (i.status || 'New') === 'New')
+      .forEach((inq) => {
+        const id = `inq-${inq.id}`;
+        if (!byId.has(id)) {
+          byId.set(id, {
+            id,
+            kind: 'inquiry',
+            title: `New Inquiry: ${inq.name || 'Website Lead'}`,
+            body: `${inq.service || 'Project Brief'}${inq.budget ? ` • ${inq.budget}` : ''}${inq.message ? ` — ${String(inq.message).slice(0, 90)}` : ''}`,
+            view: 'inquiries',
+            itemId: inq.id,
+            actionLabel: 'Open Brief',
+            timestamp: getDocTimestampMs(inq)
+          });
+        }
+      });
+
+    reviews
+      .filter((r) => (r.status || 'Published') === 'Pending')
+      .forEach((rev) => {
+        const id = `rev-${rev.id}`;
+        if (!byId.has(id)) {
+          byId.set(id, {
+            id,
+            kind: 'review',
+            title: `Pending Review Approval: ${rev.name}`,
+            body: `${rev.stars || 5}★ • ${rev.project || 'Website Review'} — ${String(rev.quote || '').slice(0, 90)}`,
+            view: 'reviews',
+            itemId: rev.id,
+            actionLabel: 'Review & Approve',
+            timestamp: getDocTimestampMs(rev)
+          });
+        }
+      });
+
+    return Array.from(byId.values())
+      .map((item) => ({
+        ...item,
+        read: readNotifIds.has(item.id)
+      }))
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  }, [liveEvents, inquiries, reviews, readNotifIds]);
+
+  const unreadNotificationsCount = useMemo(
+    () => allNotifications.filter((n) => !n.read).length,
+    [allNotifications]
+  );
+
+  const markNotificationRead = useCallback((id) => {
+    setReadNotifIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      saveReadNotificationIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setReadNotifIds((prev) => {
+      const next = new Set(prev);
+      allNotifications.forEach((n) => next.add(n.id));
+      saveReadNotificationIds(next);
+      return next;
+    });
+    showToast('All notifications marked as read.', 'info');
+  }, [allNotifications, showToast]);
+
+  const handleOpenNotification = useCallback(
+    (item) => {
+      if (item?.id) markNotificationRead(item.id);
+      setActivePopups((prev) => prev.filter((p) => p.id !== item.id));
+      if (item?.view) setCurrentView(item.view);
+    },
+    [markNotificationRead]
+  );
+
+  const handleToggleSound = () => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, soundEnabled: !prev.soundEnabled };
+      saveNotificationPrefs(next);
+      if (next.soundEnabled) {
+        playStudioNotificationSound('update');
+      }
+      return next;
+    });
+  };
+
+  const handleTogglePopup = () => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, popupEnabled: !prev.popupEnabled };
+      saveNotificationPrefs(next);
+      return next;
+    });
+  };
+
+  const handleRequestNotifPermission = async () => {
+    const result = await requestBrowserNotificationPermission();
+    setNotifPermission(result);
+    if (result === 'granted') {
+      showToast('Phone & PC popup notifications enabled!', 'success');
+      playStudioNotificationSound('update');
+      dispatchSystemPopupNotification({
+        title: 'LeoVantage Admin OS Alerts Enabled',
+        body: 'You will now receive instant popups for new website inquiries and review approvals.',
+        tag: 'lvws-enabled',
+        view: 'notifications'
+      });
+    } else if (result === 'denied') {
+      showToast('Notifications blocked in Chrome. Enable them in Site Settings to get OS popups.', 'error');
+    }
+  };
+
+  const handleTestNotificationAlert = async (kind = 'inquiry') => {
+    let perm = notifPermission;
+    if (perm === 'default') {
+      perm = await requestBrowserNotificationPermission();
+      setNotifPermission(perm);
+    }
+    triggerLiveNotification({
+      id: `test-${Date.now()}`,
+      kind,
+      title:
+        kind === 'review'
+          ? 'Test Alert: New Client Review Pending'
+          : 'Test Alert: New Website Inquiry',
+      body:
+        kind === 'review'
+          ? '5★ review submitted from website — tap to open Review Moderation.'
+          : 'New custom web app brief received from leovantagewebstudio.com — tap to view.',
+      view: kind === 'review' ? 'reviews' : 'inquiries',
+      actionLabel: kind === 'review' ? 'Review & Approve' : 'Open Brief'
+    });
+  };
 
   const handleQuickAdd = (type) => {
     if (type === 'project') {
@@ -166,8 +526,8 @@ function AdminShell() {
 
   // Filter lists based on global search if query present
   const term = searchTerm.trim().toLowerCase();
-  const searchFilteredProjects = term 
-    ? caseStudyProjects.filter((p) => p.title?.toLowerCase().includes(term) || p.client?.toLowerCase().includes(term)) 
+  const searchFilteredProjects = term
+    ? caseStudyProjects.filter((p) => p.title?.toLowerCase().includes(term) || p.client?.toLowerCase().includes(term))
     : caseStudyProjects;
   const searchFilteredPrototypes = term
     ? prototypeProjects.filter(
@@ -177,18 +537,19 @@ function AdminShell() {
           (p.liveUrl || '').toLowerCase().includes(term)
       )
     : prototypeProjects;
-  const searchFilteredInquiries = term 
-    ? inquiries.filter((i) => i.name?.toLowerCase().includes(term) || i.email?.toLowerCase().includes(term) || i.service?.toLowerCase().includes(term)) 
+  const searchFilteredInquiries = term
+    ? inquiries.filter((i) => i.name?.toLowerCase().includes(term) || i.email?.toLowerCase().includes(term) || i.service?.toLowerCase().includes(term))
     : inquiries;
-  const searchFilteredClients = term 
-    ? clients.filter((c) => c.name?.toLowerCase().includes(term) || c.company?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term)) 
+  const searchFilteredClients = term
+    ? clients.filter((c) => c.name?.toLowerCase().includes(term) || c.company?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term))
     : clients;
-  const searchFilteredInvoices = term 
-    ? invoices.filter((inv) => inv.clientName?.toLowerCase().includes(term) || inv.invoiceNumber?.toLowerCase().includes(term)) 
+  const searchFilteredInvoices = term
+    ? invoices.filter((inv) => inv.clientName?.toLowerCase().includes(term) || inv.invoiceNumber?.toLowerCase().includes(term))
     : invoices;
 
-  // Dynamic Sidebar Badge Counts
+  // Dynamic Sidebar & Mobile Nav Badge Counts
   const counts = {
+    unreadNotifications: unreadNotificationsCount,
     newInquiries: inquiries.filter((i) => (i.status || 'New') === 'New').length,
     projects: caseStudyProjects.length,
     prototypes: prototypeProjects.length,
@@ -215,6 +576,21 @@ function AdminShell() {
             tasks={tasks}
             setCurrentView={setCurrentView}
             onQuickAdd={handleQuickAdd}
+          />
+        );
+      case 'notifications':
+        return (
+          <NotificationsView
+            notifications={allNotifications}
+            unreadCount={unreadNotificationsCount}
+            prefs={notifPrefs}
+            permissionStatus={notifPermission}
+            onToggleSound={handleToggleSound}
+            onTogglePopup={handleTogglePopup}
+            onRequestPermission={handleRequestNotifPermission}
+            onTestAlert={handleTestNotificationAlert}
+            onOpenNotification={handleOpenNotification}
+            onMarkAllRead={handleMarkAllNotificationsRead}
           />
         );
       case 'hero':
@@ -356,27 +732,56 @@ function AdminShell() {
 
   return (
     <div className="app-shell">
+      {mobileOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       <Sidebar
         currentView={currentView}
         setCurrentView={setCurrentView}
         counts={counts}
         mobileOpen={mobileOpen}
         setMobileOpen={setMobileOpen}
+        canInstallPwa={Boolean(deferredInstallPrompt)}
+        onInstallPwa={handleInstallPwa}
       />
 
       <main className="main-wrapper">
         <Topbar
           currentView={currentView}
+          setCurrentView={setCurrentView}
           searchTerm={searchTerm}
           setSearchTerm={setSearchTerm}
           setMobileOpen={setMobileOpen}
           onQuickAdd={handleQuickAdd}
+          notifications={allNotifications}
+          unreadCount={unreadNotificationsCount}
+          soundEnabled={notifPrefs.soundEnabled}
+          onToggleSound={handleToggleSound}
+          onOpenNotification={handleOpenNotification}
+          onMarkAllRead={handleMarkAllNotificationsRead}
         />
 
         <div className="view-container">
           {renderActiveView()}
         </div>
       </main>
+
+      <MobileBottomNav
+        currentView={currentView}
+        setCurrentView={setCurrentView}
+        counts={counts}
+      />
+
+      <LiveAlertPopup
+        alerts={activePopups}
+        onOpenAlert={handleOpenNotification}
+        onDismissAlert={(id) => setActivePopups((prev) => prev.filter((p) => p.id !== id))}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

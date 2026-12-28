@@ -370,7 +370,8 @@ export default function PrototypesView({
             </button>
           </div>
         ) : (
-          <div className="table-container" style={{ border: 'none' }}>
+          <>
+          <div className="table-container desktop-table-only" style={{ border: 'none' }}>
             <table className="data-table">
               <thead>
                 <tr>
@@ -511,6 +512,77 @@ export default function PrototypesView({
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Phone Prototype Cards */}
+          <div className="mobile-record-list mobile-cards-only">
+            {filteredPrototypes.map((proto) => {
+              const thumb = proto.coverImage || proto.image || '';
+              const desc = proto.description || proto.tagline || '';
+              const btnText = proto.ctaLabel || sectionConfig.prototypeCtaLabel || 'View Prototype';
+              return (
+                <article key={proto.id} className="mobile-record-card">
+                  <div className="mobile-record-media">
+                    {thumb ? (
+                      <img src={thumb} alt={proto.title} loading="lazy" />
+                    ) : (
+                      <div className="mobile-record-media-fallback">
+                        <ImageIcon size={22} />
+                      </div>
+                    )}
+                    <div className="mobile-record-media-badges">
+                      <span className="mobile-media-pill">#{proto.order ?? 1} · Prototype</span>
+                      <span className={`badge badge-${(proto.status || 'published').toLowerCase()}`}>
+                        {proto.status || 'Published'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mobile-record-body">
+                    <h3 className="mobile-record-title">{proto.title}</h3>
+                    {desc && <p className="mobile-record-desc">{desc}</p>}
+                    <div className="mobile-record-chips">
+                      <span className="mobile-meta-chip">Button: {btnText} ↗</span>
+                      {proto.liveUrl && (
+                        <a
+                          href={proto.liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mobile-meta-chip is-link"
+                        >
+                          Open Preview ↗
+                        </a>
+                      )}
+                    </div>
+                    <div className="mobile-record-actions">
+                      <button
+                        type="button"
+                        className="btn btn-navy btn-sm"
+                        style={{ flex: '1 1 100px' }}
+                        onClick={() => handleOpenEdit(proto)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => handleTogglePublish(proto)}
+                      >
+                        {proto.status === 'Published' ? 'Unpublish' : 'Publish'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleDelete(proto)}
+                        aria-label={`Delete ${proto.title}`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 
