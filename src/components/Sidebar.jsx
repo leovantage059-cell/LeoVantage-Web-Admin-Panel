@@ -8,6 +8,7 @@ import {
   Calendar,
   Sparkles,
   Briefcase,
+  FlaskConical,
   Layers,
   Users,
   Star,
@@ -47,6 +48,7 @@ export default function Sidebar({ currentView, setCurrentView, counts = {}, mobi
       items: [
         { key: 'hero', label: 'Hero & Studio Banner', icon: Sparkles },
         { key: 'projects', label: 'Projects & Case Studies', icon: Briefcase, count: counts.projects },
+        { key: 'prototypes', label: 'Prototype Projects', icon: FlaskConical, count: counts.prototypes },
         { key: 'services', label: 'Services & Pricing', icon: Layers, count: counts.services },
         { key: 'team', label: 'Team & Founders', icon: Users },
         {

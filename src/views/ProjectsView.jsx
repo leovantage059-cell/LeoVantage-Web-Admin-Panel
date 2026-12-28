@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Briefcase,
+  FlaskConical,
   Star,
   Plus,
   ExternalLink,
@@ -1251,6 +1252,71 @@ export default function ProjectsView({
                 className="form-control"
                 value={sectionForm.founderCardDesc}
                 onChange={(e) => setSectionForm({ ...sectionForm, founderCardDesc: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="editor-section-card">
+            <div className="editor-section-head">
+              <div className="editor-section-head-left">
+                <span className="editor-section-icon"><FlaskConical size={15} /></span>
+                <div>
+                  <div className="editor-section-title">Prototypes Tab Settings (/work)</div>
+                  <div className="editor-section-desc">Isolated tab showing thumbnail, title, description &amp; view button only (hidden from All Work)</div>
+                </div>
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={sectionForm.prototypeTabVisible !== false}
+                  onChange={(e) => setSectionForm({ ...sectionForm, prototypeTabVisible: e.target.checked })}
+                  style={{ width: '15px', height: '15px' }}
+                />
+                <span>Show Prototypes Tab</span>
+              </label>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label" htmlFor="wsProtoLabel">Tab Label</label>
+                <input
+                  id="wsProtoLabel"
+                  type="text"
+                  className="form-control"
+                  value={sectionForm.prototypeTabLabel || ''}
+                  onChange={(e) => setSectionForm({ ...sectionForm, prototypeTabLabel: e.target.value })}
+                  placeholder="Prototypes"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="wsProtoCta">Default Card Button Text</label>
+                <input
+                  id="wsProtoCta"
+                  type="text"
+                  className="form-control"
+                  value={sectionForm.prototypeCtaLabel || ''}
+                  onChange={(e) => setSectionForm({ ...sectionForm, prototypeCtaLabel: e.target.value })}
+                  placeholder="View Prototype"
+                />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="wsProtoIntro">Tab Intro Note (Optional)</label>
+              <textarea
+                id="wsProtoIntro"
+                rows="2"
+                className="form-control"
+                value={sectionForm.prototypeTabIntro || ''}
+                onChange={(e) => setSectionForm({ ...sectionForm, prototypeTabIntro: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="wsProtoEmpty">Empty State Message</label>
+              <textarea
+                id="wsProtoEmpty"
+                rows="2"
+                className="form-control"
+                value={sectionForm.prototypeEmptyText || ''}
+                onChange={(e) => setSectionForm({ ...sectionForm, prototypeEmptyText: e.target.value })}
               />
             </div>
           </div>

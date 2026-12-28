@@ -163,6 +163,61 @@ export async function deleteProject(id) {
 }
 
 /* ==========================================================================
+   2B. PROTOTYPE PROJECTS (DEDICATED PROTOTYPES TAB — ISOLATED FROM ALL WORK)
+   Stored in /projects with projectType: 'prototype' so existing published
+   security rules apply immediately without requiring a separate rules deploy.
+   ========================================================================== */
+export async function savePrototypeProject(protoData) {
+  const { id, preserveCreatedAt, ...data } = protoData;
+  const baseRaw = id || data.title || 'prototype';
+  const cleanBase = String(baseRaw)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'prototype';
+  const protoSlug = id
+    ? cleanBase
+    : cleanBase.startsWith('proto-')
+      ? cleanBase
+      : `proto-${cleanBase}`;
+
+  const ref = doc(db, 'projects', protoSlug);
+  const description = String(data.description || data.tagline || '').trim();
+  const coverImage = String(data.coverImage || data.image || '').trim();
+
+  const payload = {
+    id: protoSlug,
+    projectType: 'prototype',
+    isPrototype: false,
+    featured: false,
+    dataVersion: 2,
+    title: String(data.title || '').trim(),
+    description,
+    tagline: description,
+    coverImage,
+    image: coverImage,
+    liveUrl: String(data.liveUrl || '').trim(),
+    ctaLabel: String(data.ctaLabel || '').trim(),
+    order: Number.isFinite(Number(data.order)) ? parseInt(data.order, 10) : 1,
+    status: data.status || 'Published',
+    updatedAt: serverTimestamp()
+  };
+
+  if (!preserveCreatedAt && !data.createdAt) {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      payload.createdAt = serverTimestamp();
+    }
+  }
+
+  await setDoc(ref, payload, { merge: true });
+  return protoSlug;
+}
+
+export async function deletePrototypeProject(id) {
+  await deleteDoc(doc(db, 'projects', id));
+}
+
+/* ==========================================================================
    3. SERVICES & PRICING
    ========================================================================== */
 export function subscribeServices(callback) {

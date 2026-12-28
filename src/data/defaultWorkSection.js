@@ -17,6 +17,15 @@ export const DEFAULT_WORK_SECTION = {
   // Project Card Default CTA
   cardCtaLabel: 'Case Study',
 
+  // /work Page Dedicated Prototypes Tab (Strictly Isolated from All Work)
+  prototypeTabVisible: true,
+  prototypeTabLabel: 'Prototypes',
+  prototypeCtaLabel: 'View Prototype',
+  prototypeTabIntro:
+    'Interactive website and app concepts built by our studio — click any card button to preview the live prototype directly.',
+  prototypeEmptyText:
+    'New interactive prototypes are being prepared. Check back shortly or explore our shipped production work.',
+
   // /work Page Google Play Proof Band
   playBandVisible: true,
   playBandEyebrow: 'LIVE ENGINEERING PROOF',

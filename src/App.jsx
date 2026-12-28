@@ -11,6 +11,7 @@ import ToastContainer from './components/ToastContainer';
 import DashboardView from './views/DashboardView';
 import HeroEditorView from './views/HeroEditorView';
 import ProjectsView from './views/ProjectsView';
+import PrototypesView from './views/PrototypesView';
 import ServicesView from './views/ServicesView';
 import TeamView from './views/TeamView';
 import ReviewsView from './views/ReviewsView';
@@ -85,6 +86,7 @@ function AdminShell() {
 
   // Modal Triggers for Quick Add
   const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [prototypeModalOpen, setPrototypeModalOpen] = useState(false);
   const [clientModalOpen, setClientModalOpen] = useState(false);
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -125,6 +127,9 @@ function AdminShell() {
     if (type === 'project') {
       setCurrentView('projects');
       setProjectModalOpen(true);
+    } else if (type === 'prototype') {
+      setCurrentView('prototypes');
+      setPrototypeModalOpen(true);
     } else if (type === 'client') {
       setCurrentView('clients');
       setClientModalOpen(true);
@@ -155,11 +160,23 @@ function AdminShell() {
     return <LoginView />;
   }
 
+  // Split Case Studies and dedicated Prototype Tab projects cleanly
+  const caseStudyProjects = projects.filter((p) => p.projectType !== 'prototype');
+  const prototypeProjects = projects.filter((p) => p.projectType === 'prototype');
+
   // Filter lists based on global search if query present
   const term = searchTerm.trim().toLowerCase();
   const searchFilteredProjects = term 
-    ? projects.filter((p) => p.title?.toLowerCase().includes(term) || p.client?.toLowerCase().includes(term)) 
-    : projects;
+    ? caseStudyProjects.filter((p) => p.title?.toLowerCase().includes(term) || p.client?.toLowerCase().includes(term)) 
+    : caseStudyProjects;
+  const searchFilteredPrototypes = term
+    ? prototypeProjects.filter(
+        (p) =>
+          p.title?.toLowerCase().includes(term) ||
+          (p.description || p.tagline || '').toLowerCase().includes(term) ||
+          (p.liveUrl || '').toLowerCase().includes(term)
+      )
+    : prototypeProjects;
   const searchFilteredInquiries = term 
     ? inquiries.filter((i) => i.name?.toLowerCase().includes(term) || i.email?.toLowerCase().includes(term) || i.service?.toLowerCase().includes(term)) 
     : inquiries;
@@ -173,7 +190,8 @@ function AdminShell() {
   // Dynamic Sidebar Badge Counts
   const counts = {
     newInquiries: inquiries.filter((i) => (i.status || 'New') === 'New').length,
-    projects: projects.length,
+    projects: caseStudyProjects.length,
+    prototypes: prototypeProjects.length,
     services: services.length,
     reviews: reviews.length,
     pendingReviews: reviews.filter((r) => (r.status || 'Published') === 'Pending').length,
@@ -209,6 +227,15 @@ function AdminShell() {
             showToast={showToast}
             modalOpen={projectModalOpen}
             setModalOpen={setProjectModalOpen}
+          />
+        );
+      case 'prototypes':
+        return (
+          <PrototypesView
+            prototypes={searchFilteredPrototypes}
+            showToast={showToast}
+            modalOpen={prototypeModalOpen}
+            setModalOpen={setPrototypeModalOpen}
           />
         );
       case 'services':

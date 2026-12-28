@@ -9,6 +9,7 @@ import {
   ExternalLink, 
   Plus, 
   Briefcase, 
+  FlaskConical,
   Building2, 
   Receipt, 
   CheckSquare 
@@ -41,6 +42,7 @@ export default function Topbar({
     calendar: 'Delivery Calendar',
     hero: 'Website Hero & Banner',
     projects: 'Projects & Case Studies',
+    prototypes: 'Prototype Projects',
     services: 'Services & Pricing Tiers',
     team: 'Founders & Core Team',
     reviews: 'Client Testimonials',
@@ -154,6 +156,16 @@ export default function Topbar({
               >
                 <Briefcase size={15} color="var(--brand-lime)" />
                 <span>New Case Study Project</span>
+              </div>
+              <div
+                className="dropdown-item"
+                onClick={() => {
+                  setDropdownOpen(false);
+                  onQuickAdd('prototype');
+                }}
+              >
+                <FlaskConical size={15} color="var(--brand-lime)" />
+                <span>New Prototype Project</span>
               </div>
               <div
                 className="dropdown-item"
