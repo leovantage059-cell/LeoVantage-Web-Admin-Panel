@@ -41,7 +41,9 @@ import {
   loadNotificationPrefs,
   saveNotificationPrefs,
   loadReadNotificationIds,
-  saveReadNotificationIds
+  saveReadNotificationIds,
+  loadDeviceNotifiedState,
+  saveDeviceNotifiedIds
 } from './utils/notificationEngine';
 
 // Real-time Firestore subscriptions
@@ -61,7 +63,11 @@ import {
   subscribeExpenses,
   subscribeDocuments,
   subscribeNotes,
-  subscribeCallRecords
+  subscribeCallRecords,
+  subscribeAdminNotificationState,
+  pushSyncedAdminNotification,
+  markSyncedNotificationsRead,
+  clearSyncedTestNotifications
 } from './services/firestoreService';
 
 function getInitialViewFromQuery() {
@@ -112,22 +118,28 @@ function AdminShell() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Real-Time Notification Center State
+  // Real-Time Notification Center State (Synced PC <-> Phone via Firestore)
   const [notifPrefs, setNotifPrefs] = useState(loadNotificationPrefs);
   const [notifPermission, setNotifPermission] = useState(getBrowserNotificationPermission);
   const [swStatus, setSwStatus] = useState('checking');
   const [readNotifIds, setReadNotifIds] = useState(loadReadNotificationIds);
+  const [syncedReadIds, setSyncedReadIds] = useState([]);
+  const [syncedEvents, setSyncedEvents] = useState([]);
   const [liveEvents, setLiveEvents] = useState([]);
   const [activePopups, setActivePopups] = useState([]);
+  const [alertsHydrated, setAlertsHydrated] = useState({
+    inquiries: false,
+    reviews: false,
+    synced: false
+  });
 
   const notifPrefsRef = useRef(notifPrefs);
   useEffect(() => {
     notifPrefsRef.current = notifPrefs;
   }, [notifPrefs]);
 
-  // Baseline trackers so initial snapshot load doesn't spam sound/popups
-  const seenInquiryIdsRef = useRef(null);
-  const seenReviewIdsRef = useRef(null);
+  // Persistent per-device set of alert IDs already popped on THIS device
+  const deviceNotifiedRef = useRef(loadDeviceNotifiedState());
   const seenProjectUpdatedRef = useRef(null);
 
   // Real-time Data Stores
@@ -176,14 +188,22 @@ function AdminShell() {
         setCurrentView(event.data.view);
       }
     };
+    const handleVisibilityResume = () => {
+      if (document.visibilityState === 'visible') {
+        getServiceWorkerReadyStatus().then((status) => setSwStatus(status)).catch(() => {});
+        setNotifPermission(getBrowserNotificationPermission());
+      }
+    };
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
+    document.addEventListener('visibilitychange', handleVisibilityResume);
 
     return () => {
       stopAudioPrime();
       window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
@@ -203,13 +223,22 @@ function AdminShell() {
     }
   };
 
-  const triggerLiveNotification = useCallback((eventItem) => {
+  const triggerLiveNotification = useCallback((eventItem, { persistToCloud = false } = {}) => {
     const entry = {
       ...eventItem,
       timestamp: eventItem.timestamp || Date.now()
     };
 
+    // Mark as already popped on THIS device so cloud echo never double-fires
+    deviceNotifiedRef.current.initialized = true;
+    deviceNotifiedRef.current.ids.add(entry.id);
+    saveDeviceNotifiedIds(deviceNotifiedRef.current.ids);
+
     setLiveEvents((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)].slice(0, 60));
+
+    if (persistToCloud) {
+      pushSyncedAdminNotification(entry).catch(() => {});
+    }
 
     // In-app floating popup banner (auto-dismiss after 9s)
     setActivePopups((prev) => [entry, ...prev.filter((p) => p.id !== entry.id)].slice(0, 3));
@@ -241,6 +270,11 @@ function AdminShell() {
     if (!isAdmin) return;
 
     const unsubs = [
+      subscribeAdminNotificationState(({ events, readIds }) => {
+        setSyncedEvents(events);
+        setSyncedReadIds(readIds);
+        setAlertsHydrated((prev) => (prev.synced ? prev : { ...prev, synced: true }));
+      }),
       subscribeProjects(
         (items) => {
           setProjects(items);
@@ -254,18 +288,21 @@ function AdminShell() {
               const nextTs = p.updatedAt?.seconds || 0;
               if (!prevMap.has(p.id)) {
                 prevMap.set(p.id, nextTs);
-                triggerLiveNotification({
-                  id: `proj-add-${p.id}-${nextTs}`,
-                  kind: 'update',
-                  title:
-                    p.projectType === 'prototype'
-                      ? `Prototype Synced: ${p.title}`
-                      : `Project Synced: ${p.title}`,
-                  body: 'Live website portfolio feed updated in Firestore.',
-                  view: p.projectType === 'prototype' ? 'prototypes' : 'projects',
-                  itemId: p.id,
-                  actionLabel: p.projectType === 'prototype' ? 'View Prototypes' : 'View Projects'
-                });
+                triggerLiveNotification(
+                  {
+                    id: `proj-add-${p.id}-${nextTs}`,
+                    kind: 'update',
+                    title:
+                      p.projectType === 'prototype'
+                        ? `Prototype Synced: ${p.title}`
+                        : `Project Synced: ${p.title}`,
+                    body: 'Live website portfolio feed updated in Firestore.',
+                    view: p.projectType === 'prototype' ? 'prototypes' : 'projects',
+                    itemId: p.id,
+                    actionLabel: p.projectType === 'prototype' ? 'View Prototypes' : 'View Projects'
+                  },
+                  { persistToCloud: true }
+                );
               } else {
                 prevMap.set(p.id, nextTs);
               }
@@ -281,50 +318,13 @@ function AdminShell() {
       subscribeTeamMembers(setTeamMembers),
       subscribeReviews((items) => {
         setReviews(items);
-        if (seenReviewIdsRef.current === null) {
-          seenReviewIdsRef.current = new Set(items.map((r) => r.id));
-        } else {
-          items.forEach((rev) => {
-            if (!seenReviewIdsRef.current.has(rev.id)) {
-              seenReviewIdsRef.current.add(rev.id);
-              const isPending = (rev.status || 'Published') === 'Pending';
-              triggerLiveNotification({
-                id: `rev-${rev.id}`,
-                kind: 'review',
-                title: isPending
-                  ? `Review Awaiting Approval: ${rev.name}`
-                  : `New Client Review: ${rev.name}`,
-                body: `${rev.stars || 5}★ • ${rev.project || 'Client Feedback'} — ${String(rev.quote || '').slice(0, 90)}`,
-                view: 'reviews',
-                itemId: rev.id,
-                actionLabel: isPending ? 'Review & Approve' : 'View Review'
-              });
-            }
-          });
-        }
+        setAlertsHydrated((prev) => (prev.reviews ? prev : { ...prev, reviews: true }));
       }),
       subscribeFaqs(setFaqs),
       subscribeProcessSteps(setProcessSteps),
       subscribeInquiries((items) => {
         setInquiries(items);
-        if (seenInquiryIdsRef.current === null) {
-          seenInquiryIdsRef.current = new Set(items.map((i) => i.id));
-        } else {
-          items.forEach((inq) => {
-            if (!seenInquiryIdsRef.current.has(inq.id)) {
-              seenInquiryIdsRef.current.add(inq.id);
-              triggerLiveNotification({
-                id: `inq-${inq.id}`,
-                kind: 'inquiry',
-                title: `New Inquiry: ${inq.name || 'Website Visitor'}`,
-                body: `${inq.service || 'Project Brief'}${inq.budget ? ` • ${inq.budget}` : ''}${inq.message ? ` — ${String(inq.message).slice(0, 80)}` : ''}`,
-                view: 'inquiries',
-                itemId: inq.id,
-                actionLabel: 'Open Brief'
-              });
-            }
-          });
-        }
+        setAlertsHydrated((prev) => (prev.inquiries ? prev : { ...prev, inquiries: true }));
       }),
       subscribeClients(setClients),
       subscribeDeliveryProjects(setDeliveryProjects),
@@ -343,12 +343,23 @@ function AdminShell() {
     };
   }, [isAdmin, showToast, triggerLiveNotification]);
 
-  // Build unified Notification Center feed (live events + pending reviews + new inquiries)
+  // Unified Read Set (Shared Firestore readIds + local optimistic readIds)
+  const mergedReadIds = useMemo(() => {
+    const set = new Set(readNotifIds);
+    syncedReadIds.forEach((id) => set.add(String(id)));
+    return set;
+  }, [readNotifIds, syncedReadIds]);
+
+  // Build unified Notification Center feed (synced Firestore events + pending reviews + new inquiries)
   const allNotifications = useMemo(() => {
     const byId = new Map();
 
+    syncedEvents.forEach((ev) => {
+      if (ev?.id) byId.set(ev.id, ev);
+    });
+
     liveEvents.forEach((ev) => {
-      byId.set(ev.id, ev);
+      if (ev?.id && !byId.has(ev.id)) byId.set(ev.id, ev);
     });
 
     inquiries
@@ -390,10 +401,65 @@ function AdminShell() {
     return Array.from(byId.values())
       .map((item) => ({
         ...item,
-        read: readNotifIds.has(item.id)
+        read: mergedReadIds.has(item.id)
       }))
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-  }, [liveEvents, inquiries, reviews, readNotifIds]);
+  }, [syncedEvents, liveEvents, inquiries, reviews, mergedReadIds]);
+
+  // Trigger Sound + OS Popup on THIS device for ANY brand-new unnotified notification
+  // (works live AND immediately upon resuming/reopening the Phone PWA!)
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (!alertsHydrated.inquiries || !alertsHydrated.reviews || !alertsHydrated.synced) return;
+
+    const tracker = deviceNotifiedRef.current;
+
+    // First-ever launch on a brand new device: baseline existing items without spamming old ones
+    if (!tracker.initialized) {
+      tracker.initialized = true;
+      allNotifications.forEach((n) => tracker.ids.add(n.id));
+      saveDeviceNotifiedIds(tracker.ids);
+      return;
+    }
+
+    const freshUnread = allNotifications.filter((n) => !n.read && !tracker.ids.has(n.id));
+    if (freshUnread.length === 0) return;
+
+    freshUnread.forEach((n) => tracker.ids.add(n.id));
+    saveDeviceNotifiedIds(tracker.ids);
+
+    // Fire live popup & acoustic chime for up to the 2 newest incoming alerts
+    const toAlert = freshUnread.slice(0, 2);
+    const prefs = notifPrefsRef.current;
+
+    setActivePopups((prev) => {
+      const existingIds = new Set(toAlert.map((a) => a.id));
+      return [...toAlert, ...prev.filter((p) => !existingIds.has(p.id))].slice(0, 3);
+    });
+    toAlert.forEach((entry) => {
+      setTimeout(() => {
+        setActivePopups((prev) => prev.filter((p) => p.id !== entry.id));
+      }, 9000);
+    });
+
+    if (prefs.soundEnabled) {
+      playStudioNotificationSound(toAlert[0].kind);
+    }
+    if (prefs.popupEnabled) {
+      toAlert.forEach((entry) => {
+        dispatchSystemPopupNotification({
+          title: entry.title,
+          body: entry.body,
+          tag: entry.id,
+          view: entry.view,
+          itemId: entry.itemId,
+          onClickFallback: (targetView) => {
+            if (targetView) setCurrentView(targetView);
+          }
+        });
+      });
+    }
+  }, [isAdmin, alertsHydrated, allNotifications]);
 
   const unreadNotificationsCount = useMemo(
     () => allNotifications.filter((n) => !n.read).length,
@@ -408,17 +474,31 @@ function AdminShell() {
       saveReadNotificationIds(next);
       return next;
     });
+    markSyncedNotificationsRead([id]).catch(() => {});
   }, []);
 
   const handleMarkAllNotificationsRead = useCallback(() => {
+    const ids = allNotifications.map((n) => n.id);
     setReadNotifIds((prev) => {
       const next = new Set(prev);
-      allNotifications.forEach((n) => next.add(n.id));
+      ids.forEach((id) => next.add(id));
       saveReadNotificationIds(next);
       return next;
     });
-    showToast('All notifications marked as read.', 'info');
+    markSyncedNotificationsRead(ids).catch(() => {});
+    showToast('All notifications marked as read across PC & Phone.', 'info');
   }, [allNotifications, showToast]);
+
+  const handleClearTestNotifications = useCallback(async () => {
+    setLiveEvents((prev) => prev.filter((e) => !e.isTest && !String(e.id || '').startsWith('test-')));
+    setSyncedEvents((prev) => prev.filter((e) => !e.isTest && !String(e.id || '').startsWith('test-')));
+    try {
+      await clearSyncedTestNotifications();
+      showToast('Test notifications cleared across PC & Phone.', 'info');
+    } catch {
+      // Ignore error
+    }
+  }, [showToast]);
 
   const handleOpenNotification = useCallback(
     (item) => {
@@ -479,20 +559,24 @@ function AdminShell() {
     }
     const nextStatus = await getServiceWorkerReadyStatus();
     setSwStatus(nextStatus);
-    const res = await triggerLiveNotification({
-      id: `test-${Date.now()}`,
-      kind,
-      title:
-        kind === 'review'
-          ? 'Test Alert: New Client Review Pending'
-          : 'Test Alert: New Website Inquiry',
-      body:
-        kind === 'review'
-          ? '5★ review submitted from website — tap to open Review Moderation.'
-          : 'New custom web app brief received from leovantagewebstudio.com — tap to view.',
-      view: kind === 'review' ? 'reviews' : 'inquiries',
-      actionLabel: kind === 'review' ? 'Review & Approve' : 'Open Brief'
-    });
+    const res = await triggerLiveNotification(
+      {
+        id: `test-${Date.now()}`,
+        kind,
+        isTest: true,
+        title:
+          kind === 'review'
+            ? 'Test Alert: New Client Review Pending'
+            : 'Test Alert: New Website Inquiry',
+        body:
+          kind === 'review'
+            ? '5★ review submitted from website — tap to open Review Moderation.'
+            : 'New custom web app brief received from leovantagewebstudio.com — tap to view.',
+        view: kind === 'review' ? 'reviews' : 'inquiries',
+        actionLabel: kind === 'review' ? 'Review & Approve' : 'Open Brief'
+      },
+      { persistToCloud: true }
+    );
     if (perm === 'granted' && notifPrefsRef.current.popupEnabled) {
       if (res?.ok) {
         showToast(`System popup dispatched (${res.method}). Check notification shade!`, 'success');
@@ -611,6 +695,7 @@ function AdminShell() {
             onTestAlert={handleTestNotificationAlert}
             onOpenNotification={handleOpenNotification}
             onMarkAllRead={handleMarkAllNotificationsRead}
+            onClearTests={handleClearTestNotifications}
           />
         );
       case 'hero':

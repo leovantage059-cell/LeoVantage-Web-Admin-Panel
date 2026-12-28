@@ -10,7 +10,8 @@ import {
   CheckCheck,
   ArrowRight,
   Smartphone,
-  ShieldCheck
+  ShieldCheck,
+  Trash2
 } from 'lucide-react';
 import { formatRelativeTime } from '../utils/notificationEngine';
 
@@ -25,7 +26,8 @@ export default function NotificationsView({
   onRequestPermission,
   onTestAlert,
   onOpenNotification,
-  onMarkAllRead
+  onMarkAllRead,
+  onClearTests
 }) {
   const [filter, setFilter] = useState('all');
 
@@ -40,6 +42,7 @@ export default function NotificationsView({
   const inquiryCount = notifications.filter((n) => n.kind === 'inquiry').length;
   const reviewCount = notifications.filter((n) => n.kind === 'review').length;
   const updateCount = notifications.filter((n) => n.kind === 'update').length;
+  const hasTestAlerts = notifications.some((n) => n.isTest || String(n.id || '').startsWith('test-'));
 
   return (
     <div className="view-section">
@@ -69,6 +72,17 @@ export default function NotificationsView({
             >
               <CheckCheck size={14} />
               <span>Mark All Read ({unreadCount})</span>
+            </button>
+          )}
+          {hasTestAlerts && onClearTests && (
+            <button
+              type="button"
+              className="btn btn-danger-outline btn-sm"
+              onClick={onClearTests}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Trash2 size={14} />
+              <span>Clear Tests</span>
             </button>
           )}
         </div>

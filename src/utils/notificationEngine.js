@@ -9,6 +9,7 @@
 
 const PREFS_KEY = 'lvws_admin_notif_prefs_v1';
 const READ_IDS_KEY = 'lvws_admin_notif_read_v1';
+const DEVICE_NOTIFIED_KEY = 'lvws_admin_device_notified_v1';
 
 let sharedAudioCtx = null;
 
@@ -313,6 +314,35 @@ export function saveReadNotificationIds(idSet) {
   try {
     const arr = Array.from(idSet).slice(-300);
     localStorage.setItem(READ_IDS_KEY, JSON.stringify(arr));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+/**
+ * Per-device set of notification IDs that have ALREADY triggered a popup/chime
+ * on THIS device. Persisted in localStorage so Android PWA background restarts
+ * never swallow newly arrived real website inquiries or pending reviews.
+ */
+export function loadDeviceNotifiedState() {
+  try {
+    const raw = localStorage.getItem(DEVICE_NOTIFIED_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.ids)) {
+        return { initialized: true, ids: new Set(parsed.ids.slice(-400)) };
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { initialized: false, ids: new Set() };
+}
+
+export function saveDeviceNotifiedIds(idSet) {
+  try {
+    const arr = Array.from(idSet).slice(-400);
+    localStorage.setItem(DEVICE_NOTIFIED_KEY, JSON.stringify({ ids: arr }));
   } catch {
     // Ignore storage error
   }

@@ -1022,3 +1022,90 @@ export async function addAdminToAllowlist(email, role = 'Admin', addedBy = 'Supe
 export async function removeAdminFromAllowlist(email) {
   await deleteDoc(doc(db, 'admin_allowlist', email.trim().toLowerCase()));
 }
+
+/* ==========================================================================
+   15. SHARED ADMIN NOTIFICATIONS (REAL-TIME PC <-> PHONE SYNC)
+   Stored under /site_settings/admin_notifications (strictly isAdmin() in firestore.rules)
+   so alerts, read status, and test popups stay 100% identical across PC and Phone.
+   ========================================================================== */
+export function subscribeAdminNotificationState(callback) {
+  const ref = doc(db, 'site_settings', 'admin_notifications');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() || {};
+        callback({
+          events: Array.isArray(data.events) ? data.events : [],
+          readIds: Array.isArray(data.readIds) ? data.readIds : []
+        });
+      } else {
+        callback({ events: [], readIds: [] });
+      }
+    },
+    (err) => {
+      console.warn('[LeoVantage Admin] Notification sync fallback:', err?.message);
+      callback({ events: [], readIds: [] });
+    }
+  );
+}
+
+export async function pushSyncedAdminNotification(eventItem) {
+  const ref = doc(db, 'site_settings', 'admin_notifications');
+  const snap = await getDoc(ref);
+  const existing = snap.exists() && Array.isArray(snap.data()?.events) ? snap.data().events : [];
+  const cleanEntry = {
+    id: String(eventItem.id || `evt-${Date.now()}`),
+    kind: eventItem.kind || 'inquiry',
+    title: String(eventItem.title || 'Studio Notification'),
+    body: String(eventItem.body || ''),
+    view: eventItem.view || 'notifications',
+    itemId: String(eventItem.itemId || ''),
+    actionLabel: eventItem.actionLabel || 'Open',
+    isTest: Boolean(eventItem.isTest),
+    timestamp: Number(eventItem.timestamp) || Date.now()
+  };
+
+  const nextEvents = [cleanEntry, ...existing.filter((e) => e.id !== cleanEntry.id)].slice(0, 50);
+  await setDoc(
+    ref,
+    {
+      events: nextEvents,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+  return cleanEntry;
+}
+
+export async function markSyncedNotificationsRead(idsToMark = []) {
+  if (!Array.isArray(idsToMark) || idsToMark.length === 0) return;
+  const ref = doc(db, 'site_settings', 'admin_notifications');
+  const snap = await getDoc(ref);
+  const existing = snap.exists() && Array.isArray(snap.data()?.readIds) ? snap.data().readIds : [];
+  const merged = Array.from(new Set([...existing, ...idsToMark.map(String)])).slice(-300);
+  await setDoc(
+    ref,
+    {
+      readIds: merged,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+}
+
+export async function clearSyncedTestNotifications() {
+  const ref = doc(db, 'site_settings', 'admin_notifications');
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const existing = Array.isArray(snap.data()?.events) ? snap.data().events : [];
+  const cleaned = existing.filter((e) => !e.isTest && !String(e.id || '').startsWith('test-'));
+  await setDoc(
+    ref,
+    {
+      events: cleaned,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+}
