@@ -38,6 +38,12 @@ import {
   requestBrowserNotificationPermission,
   dispatchSystemPopupNotification,
   getServiceWorkerReadyStatus,
+  isWebPushSupported,
+  getExistingWebPushSubscription,
+  subscribeDeviceToWebPush,
+  readServiceWorkerPushedIds,
+  fetchPushServerConfig,
+  dispatchServerBackgroundPush,
   loadNotificationPrefs,
   saveNotificationPrefs,
   loadReadNotificationIds,
@@ -67,7 +73,9 @@ import {
   subscribeAdminNotificationState,
   pushSyncedAdminNotification,
   markSyncedNotificationsRead,
-  clearSyncedTestNotifications
+  clearSyncedTestNotifications,
+  subscribeAdminPushDevices,
+  saveAdminPushSubscription
 } from './services/firestoreService';
 
 function getInitialViewFromQuery() {
@@ -118,10 +126,20 @@ function AdminShell() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Real-Time Notification Center State (Synced PC <-> Phone via Firestore)
+  // Real-Time Notification Center State (Synced PC <-> Phone via Firestore + Background Web Push)
   const [notifPrefs, setNotifPrefs] = useState(loadNotificationPrefs);
   const [notifPermission, setNotifPermission] = useState(getBrowserNotificationPermission);
   const [swStatus, setSwStatus] = useState('checking');
+  const [pushDevices, setPushDevices] = useState([]);
+  const [currentPushEndpoint, setCurrentPushEndpoint] = useState('');
+  const [pushServerInfo, setPushServerInfo] = useState({
+    loading: true,
+    configured: false,
+    vapidPublicKey: '',
+    hasServiceAccount: false
+  });
+  const [pushSyncState, setPushSyncState] = useState('idle'); // idle | syncing | active | error
+  const [pushTestCountdown, setPushTestCountdown] = useState(0);
   const [readNotifIds, setReadNotifIds] = useState(loadReadNotificationIds);
   const [syncedReadIds, setSyncedReadIds] = useState([]);
   const [syncedEvents, setSyncedEvents] = useState([]);
@@ -167,10 +185,35 @@ function AdminShell() {
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
 
-  // Unlock Web Audio on first user interaction + listen for PWA install prompt & SW notification clicks
+  // Unlock Web Audio on first user interaction + listen for PWA install prompt & SW push/click messages
   useEffect(() => {
     const stopAudioPrime = primeNotificationAudio();
     getServiceWorkerReadyStatus().then((status) => setSwStatus(status)).catch(() => setSwStatus('inactive'));
+    getExistingWebPushSubscription()
+      .then((sub) => {
+        if (sub?.endpoint) setCurrentPushEndpoint(sub.endpoint);
+      })
+      .catch(() => {});
+
+    // Absorb any alert IDs already popped by sw.js while app was closed/locked (prevents duplicate sound on reopen)
+    const syncSwPushedIds = () => {
+      readServiceWorkerPushedIds()
+        .then((pushedIds) => {
+          if (!pushedIds.length) return;
+          let changed = false;
+          pushedIds.forEach((id) => {
+            if (!deviceNotifiedRef.current.ids.has(id)) {
+              deviceNotifiedRef.current.ids.add(id);
+              changed = true;
+            }
+          });
+          if (changed) {
+            saveDeviceNotifiedIds(deviceNotifiedRef.current.ids);
+          }
+        })
+        .catch(() => {});
+    };
+    syncSwPushedIds();
 
     const handleInstallPrompt = (e) => {
       e.preventDefault();
@@ -186,10 +229,21 @@ function AdminShell() {
     const handleSwMessage = (event) => {
       if (event.data?.type === 'LV_NOTIFICATION_CLICK' && event.data.view) {
         setCurrentView(event.data.view);
+      } else if (event.data?.type === 'LV_PUSH_RECEIVED' && event.data.payload) {
+        const p = event.data.payload;
+        if (p.id) {
+          deviceNotifiedRef.current.initialized = true;
+          deviceNotifiedRef.current.ids.add(String(p.id));
+          saveDeviceNotifiedIds(deviceNotifiedRef.current.ids);
+        }
+        if (notifPrefsRef.current.soundEnabled) {
+          playStudioNotificationSound(p.kind || 'inquiry');
+        }
       }
     };
     const handleVisibilityResume = () => {
       if (document.visibilityState === 'visible') {
+        syncSwPushedIds();
         getServiceWorkerReadyStatus().then((status) => setSwStatus(status)).catch(() => {});
         setNotifPermission(getBrowserNotificationPermission());
       }
@@ -270,6 +324,7 @@ function AdminShell() {
     if (!isAdmin) return;
 
     const unsubs = [
+      subscribeAdminPushDevices(setPushDevices),
       subscribeAdminNotificationState(({ events, readIds }) => {
         setSyncedEvents(events);
         setSyncedReadIds(readIds);
@@ -342,6 +397,89 @@ function AdminShell() {
       });
     };
   }, [isAdmin, showToast, triggerLiveNotification]);
+
+  // Resolve VAPID Public Key from build env or authenticated /api/push-send server config
+  const resolvedVapidPublicKey = useMemo(
+    () => String(import.meta.env.VITE_VAPID_PUBLIC_KEY || pushServerInfo.vapidPublicKey || '').trim(),
+    [pushServerInfo.vapidPublicKey]
+  );
+
+  // Check server Web Push readiness once Admin authenticates
+  useEffect(() => {
+    if (!isAdmin || !currentUser) return;
+    let active = true;
+    currentUser
+      .getIdToken()
+      .then((token) => fetchPushServerConfig(token))
+      .then((info) => {
+        if (!active) return;
+        setPushServerInfo({
+          loading: false,
+          configured: Boolean(info?.configured),
+          vapidPublicKey: String(info?.vapidPublicKey || ''),
+          hasServiceAccount: Boolean(info?.hasServiceAccount)
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setPushServerInfo({
+            loading: false,
+            configured: false,
+            vapidPublicKey: '',
+            hasServiceAccount: false
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, currentUser]);
+
+  // Register this phone/PC device for true closed-app / lock-screen Web Push
+  const syncThisDeviceWebPush = useCallback(
+    async ({ silent = true } = {}) => {
+      if (!isAdmin || !currentUser || !isWebPushSupported()) return { ok: false, reason: 'Web Push unsupported' };
+      if (!resolvedVapidPublicKey) {
+        return { ok: false, reason: 'VAPID keys not configured on Vercel yet.' };
+      }
+      if (Notification.permission !== 'granted') {
+        return { ok: false, reason: 'Notification permission not granted yet.' };
+      }
+
+      setPushSyncState('syncing');
+      const res = await subscribeDeviceToWebPush(resolvedVapidPublicKey);
+      if (!res.ok) {
+        setPushSyncState('error');
+        if (!silent) showToast(`Background Push setup failed: ${res.reason}`, 'error');
+        return res;
+      }
+
+      try {
+        await saveAdminPushSubscription(res.subscription, {
+          ...res.device,
+          email: currentUser.email || ''
+        });
+        setCurrentPushEndpoint(res.subscription.endpoint);
+        setPushSyncState('active');
+        if (!silent) {
+          showToast(`Background Lock-Screen Push linked for ${res.device.label}!`, 'success');
+        }
+        return { ok: true, endpoint: res.subscription.endpoint, device: res.device };
+      } catch (err) {
+        setPushSyncState('error');
+        if (!silent) showToast(`Unable to save device push key: ${err?.message || 'Firestore error'}`, 'error');
+        return { ok: false, reason: err?.message || 'Firestore save failed' };
+      }
+    },
+    [isAdmin, currentUser, resolvedVapidPublicKey, showToast]
+  );
+
+  // Auto-subscribe phone/PC as soon as notification permission + VAPID key are ready
+  useEffect(() => {
+    if (!isAdmin || !currentUser) return;
+    if (notifPermission !== 'granted' || !resolvedVapidPublicKey) return;
+    syncThisDeviceWebPush({ silent: true });
+  }, [isAdmin, currentUser, notifPermission, resolvedVapidPublicKey, syncThisDeviceWebPush]);
 
   // Unified Read Set (Shared Firestore readIds + local optimistic readIds)
   const mergedReadIds = useMemo(() => {
@@ -535,6 +673,9 @@ function AdminShell() {
       const nextStatus = await getServiceWorkerReadyStatus();
       setSwStatus(nextStatus);
       playStudioNotificationSound('update');
+      if (resolvedVapidPublicKey) {
+        await syncThisDeviceWebPush({ silent: true });
+      }
       const res = await dispatchSystemPopupNotification({
         title: 'LeoVantage Admin OS Alerts Enabled',
         body: 'You will now receive instant popups for new website inquiries and review approvals.',
@@ -551,6 +692,80 @@ function AdminShell() {
     }
   };
 
+  const handleEnableBackgroundPush = async () => {
+    let perm = notifPermission;
+    if (perm !== 'granted') {
+      perm = await requestBrowserNotificationPermission();
+      setNotifPermission(perm);
+    }
+    if (perm !== 'granted') {
+      showToast('Please allow Chrome Notifications first to enable Lock-Screen Push.', 'error');
+      return;
+    }
+    if (!resolvedVapidPublicKey) {
+      showToast('Add VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY in Vercel Environment Variables first.', 'error');
+      return;
+    }
+    await syncThisDeviceWebPush({ silent: false });
+  };
+
+  const handleTestLockScreenPush = async (delaySeconds = 5) => {
+    if (!currentUser) return;
+    if (!pushServerInfo.configured) {
+      showToast('Add VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY in Vercel to enable Lock-Screen Push.', 'error');
+      return;
+    }
+    let perm = notifPermission;
+    if (perm !== 'granted') {
+      perm = await requestBrowserNotificationPermission();
+      setNotifPermission(perm);
+    }
+    if (perm !== 'granted') {
+      showToast('Notification permission is required for Lock-Screen Push.', 'error');
+      return;
+    }
+
+    const linkRes = await syncThisDeviceWebPush({ silent: true });
+    if (!linkRes.ok) {
+      showToast(`Could not link this device: ${linkRes.reason}`, 'error');
+      return;
+    }
+
+    setPushTestCountdown(delaySeconds);
+    showToast(
+      `Real push scheduled in ${delaySeconds}s! Close the app or lock your phone screen now to test.`,
+      'info'
+    );
+
+    const countdownInterval = setInterval(() => {
+      setPushTestCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+
+    try {
+      const idToken = await currentUser.getIdToken();
+      const pushRes = await dispatchServerBackgroundPush(idToken, {
+        mode: 'test',
+        kind: 'inquiry',
+        delaySeconds,
+        title: 'LeoVantage: Lock-Screen Push Live!',
+        body: 'Real-time background alert arrived even while LeoVantage Admin OS was closed.',
+        view: 'inquiries'
+      });
+      clearInterval(countdownInterval);
+      setPushTestCountdown(0);
+
+      if (pushRes.ok && pushRes.sent > 0) {
+        showToast(`Background Web Push delivered to ${pushRes.sent} device(s)!`, 'success');
+      } else {
+        showToast(pushRes.error || pushRes.message || 'Push sent to 0 devices.', 'error');
+      }
+    } catch (err) {
+      clearInterval(countdownInterval);
+      setPushTestCountdown(0);
+      showToast(`Background push failed: ${err?.message || 'Network error'}`, 'error');
+    }
+  };
+
   const handleTestNotificationAlert = async (kind = 'inquiry') => {
     let perm = notifPermission;
     if (perm === 'default') {
@@ -559,24 +774,48 @@ function AdminShell() {
     }
     const nextStatus = await getServiceWorkerReadyStatus();
     setSwStatus(nextStatus);
+    const alertId = `test-${Date.now()}`;
+    const alertTitle =
+      kind === 'review'
+        ? 'Test Alert: New Client Review Pending'
+        : 'Test Alert: New Website Inquiry';
+    const alertBody =
+      kind === 'review'
+        ? '5★ review submitted from website — tap to open Review Moderation.'
+        : 'New custom web app brief received from leovantagewebstudio.com — tap to view.';
+    const alertView = kind === 'review' ? 'reviews' : 'inquiries';
+
     const res = await triggerLiveNotification(
       {
-        id: `test-${Date.now()}`,
+        id: alertId,
         kind,
         isTest: true,
-        title:
-          kind === 'review'
-            ? 'Test Alert: New Client Review Pending'
-            : 'Test Alert: New Website Inquiry',
-        body:
-          kind === 'review'
-            ? '5★ review submitted from website — tap to open Review Moderation.'
-            : 'New custom web app brief received from leovantagewebstudio.com — tap to view.',
-        view: kind === 'review' ? 'reviews' : 'inquiries',
+        title: alertTitle,
+        body: alertBody,
+        view: alertView,
         actionLabel: kind === 'review' ? 'Review & Approve' : 'Open Brief'
       },
       { persistToCloud: true }
     );
+
+    // Also broadcast a real background Web Push to other closed/locked devices (e.g. PC -> Phone)
+    if (pushServerInfo.configured && currentUser) {
+      currentUser
+        .getIdToken()
+        .then((idToken) =>
+          dispatchServerBackgroundPush(idToken, {
+            mode: 'broadcast',
+            kind,
+            id: alertId,
+            title: alertTitle,
+            body: alertBody,
+            view: alertView,
+            delaySeconds: 0
+          })
+        )
+        .catch(() => {});
+    }
+
     if (perm === 'granted' && notifPrefsRef.current.popupEnabled) {
       if (res?.ok) {
         showToast(`System popup dispatched (${res.method}). Check notification shade!`, 'success');
@@ -689,9 +928,16 @@ function AdminShell() {
             prefs={notifPrefs}
             permissionStatus={notifPermission}
             swStatus={swStatus}
+            pushServerInfo={pushServerInfo}
+            pushDevices={pushDevices}
+            currentPushEndpoint={currentPushEndpoint}
+            pushSyncState={pushSyncState}
+            pushTestCountdown={pushTestCountdown}
             onToggleSound={handleToggleSound}
             onTogglePopup={handleTogglePopup}
             onRequestPermission={handleRequestNotifPermission}
+            onEnableBackgroundPush={handleEnableBackgroundPush}
+            onTestLockScreenPush={handleTestLockScreenPush}
             onTestAlert={handleTestNotificationAlert}
             onOpenNotification={handleOpenNotification}
             onMarkAllRead={handleMarkAllNotificationsRead}

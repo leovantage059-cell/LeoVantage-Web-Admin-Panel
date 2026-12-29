@@ -23,7 +23,7 @@ function sanitizeFolderPath(rawFolder, baseFolder) {
   return cleanBase ? `${cleanBase}/${cleanSub}` : cleanSub;
 }
 
-async function verifyAdminFirebaseToken(idToken, env) {
+export async function verifyAdminFirebaseToken(idToken, env) {
   const firebaseApiKey = (env.FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '').trim();
   if (!firebaseApiKey) {
     return {

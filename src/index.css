@@ -2431,6 +2431,54 @@ textarea.form-control { height: auto; padding: 10px 12px; min-height: 85px; resi
   color: #38BDF8;
 }
 
+.notif-control-icon.is-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+[data-theme="dark"] .notif-control-icon.is-emerald {
+  color: #34D399;
+}
+
+.notif-control-card-full {
+  grid-column: 1 / -1;
+}
+
+.notif-push-devices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.notif-device-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--bg-card-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.notif-device-chip.is-current {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+[data-theme="dark"] .notif-device-chip.is-current {
+  color: #6EE7B7;
+}
+
+.notif-push-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .notif-control-title {
   font-weight: 700;
   font-size: 0.88rem;
@@ -2959,9 +3007,18 @@ textarea.form-control { height: auto; padding: 10px 12px; min-height: 85px; resi
   }
 
   /* Notification center cards stack cleanly on phone */
+  .notif-controls-grid {
+    grid-template-columns: 1fr;
+  }
+
   .notif-control-card {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .notif-push-actions {
+    width: 100%;
+    flex-direction: column;
   }
 
   .notif-control-right .btn {

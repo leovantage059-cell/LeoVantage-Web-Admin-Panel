@@ -10,6 +10,8 @@
 const PREFS_KEY = 'lvws_admin_notif_prefs_v1';
 const READ_IDS_KEY = 'lvws_admin_notif_read_v1';
 const DEVICE_NOTIFIED_KEY = 'lvws_admin_device_notified_v1';
+const PUSH_SEEN_CACHE = 'lvws-push-seen-v1';
+const PUSH_SEEN_KEY = '/__lvws_pushed_ids.json';
 
 let sharedAudioCtx = null;
 
@@ -359,4 +361,204 @@ export function formatRelativeTime(timestampMs) {
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d ago`;
   return new Date(ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+/* ==========================================================================
+   W3C BACKGROUND WEB PUSH (VAPID) — LOCK-SCREEN & CLOSED-APP REAL-TIME ALERTS
+   ========================================================================== */
+
+export function isWebPushSupported() {
+  return (
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  );
+}
+
+export function urlBase64ToUint8Array(base64String) {
+  const clean = String(base64String || '').trim();
+  const padding = '='.repeat((4 - (clean.length % 4)) % 4);
+  const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export function detectDeviceProfile() {
+  if (typeof navigator === 'undefined') {
+    return { label: 'Browser Device', platform: 'web', standalone: false };
+  }
+  const ua = navigator.userAgent || '';
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator.standalone === true;
+
+  let device = 'Desktop PC';
+  let platform = 'desktop';
+  if (/Android/i.test(ua)) {
+    device = 'Android Phone';
+    platform = 'android';
+  } else if (/iPhone|iPad|iPod/i.test(ua)) {
+    device = 'iOS Device';
+    platform = 'ios';
+  } else if (/Windows/i.test(ua)) {
+    device = 'Windows PC';
+    platform = 'windows';
+  } else if (/Mac/i.test(ua)) {
+    device = 'Mac';
+    platform = 'mac';
+  } else if (/Linux/i.test(ua)) {
+    device = 'Linux PC';
+    platform = 'linux';
+  }
+
+  return {
+    label: standalone ? `${device} (Installed App)` : `${device} (Browser)`,
+    platform,
+    standalone
+  };
+}
+
+export async function getExistingWebPushSubscription() {
+  if (!isWebPushSupported()) return null;
+  try {
+    const reg = await ensureActiveServiceWorker();
+    if (!reg || !reg.pushManager) return null;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribe this Phone/PC browser's Service Worker to W3C Web Push (VAPID).
+ * Automatically handles key rotation if VAPID key changed.
+ */
+export async function subscribeDeviceToWebPush(vapidPublicKey) {
+  if (!isWebPushSupported()) {
+    return { ok: false, reason: 'This browser does not support Background Web Push.' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { ok: false, reason: 'Notification permission is not granted yet.' };
+  }
+  const cleanKey = String(vapidPublicKey || '').trim();
+  if (!cleanKey) {
+    return { ok: false, reason: 'VAPID public key is not configured yet.' };
+  }
+
+  const reg = await ensureActiveServiceWorker();
+  if (!reg || !reg.pushManager) {
+    return { ok: false, reason: 'Service Worker PushManager is not active yet.' };
+  }
+
+  const applicationServerKey = urlBase64ToUint8Array(cleanKey);
+
+  try {
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      // Verify existing subscription matches current VAPID public key
+      const existingKeyBuf = sub.options?.applicationServerKey;
+      if (existingKeyBuf) {
+        const existingBytes = new Uint8Array(existingKeyBuf);
+        const matches =
+          existingBytes.length === applicationServerKey.length &&
+          existingBytes.every((b, idx) => b === applicationServerKey[idx]);
+        if (!matches) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
+    }
+
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey
+      });
+    }
+
+    const json = sub.toJSON();
+    if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) {
+      return { ok: false, reason: 'Browser returned an incomplete push subscription.' };
+    }
+
+    return {
+      ok: true,
+      subscription: {
+        endpoint: json.endpoint,
+        keys: {
+          p256dh: json.keys.p256dh,
+          auth: json.keys.auth
+        }
+      },
+      device: detectDeviceProfile()
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err?.message || 'Unable to register background push on this device.'
+    };
+  }
+}
+
+/**
+ * Reads notification IDs already popped by sw.js while the app was closed/locked,
+ * preventing duplicate sound/popup bursts when the user unlocks and opens the PWA.
+ */
+export async function readServiceWorkerPushedIds() {
+  if (typeof window === 'undefined' || !('caches' in window)) return [];
+  try {
+    const cache = await window.caches.open(PUSH_SEEN_CACHE);
+    const resp = await cache.match(PUSH_SEEN_KEY);
+    if (!resp) return [];
+    const data = await resp.json();
+    return Array.isArray(data) ? data.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPushServerConfig(idToken) {
+  if (!idToken) return { configured: false, vapidPublicKey: '', hasServiceAccount: false };
+  try {
+    const resp = await fetch('/api/push-send', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`
+      }
+    });
+    if (!resp.ok) {
+      return { configured: false, vapidPublicKey: '', hasServiceAccount: false };
+    }
+    return await resp.json();
+  } catch {
+    return { configured: false, vapidPublicKey: '', hasServiceAccount: false };
+  }
+}
+
+export async function dispatchServerBackgroundPush(idToken, payload = {}) {
+  if (!idToken) {
+    return { ok: false, error: 'Admin session token unavailable.' };
+  }
+  try {
+    const resp = await fetch('/api/push-send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, error: data.error || `Push API failed (${resp.status})` };
+    }
+    return { ok: true, ...data };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Unable to reach /api/push-send' };
+  }
 }

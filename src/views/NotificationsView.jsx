@@ -11,7 +11,9 @@ import {
   ArrowRight,
   Smartphone,
   ShieldCheck,
-  Trash2
+  Trash2,
+  Radio,
+  Clock
 } from 'lucide-react';
 import { formatRelativeTime } from '../utils/notificationEngine';
 
@@ -21,9 +23,16 @@ export default function NotificationsView({
   prefs,
   permissionStatus,
   swStatus = 'checking',
+  pushServerInfo = { loading: true, configured: false, hasServiceAccount: false },
+  pushDevices = [],
+  currentPushEndpoint = '',
+  pushSyncState = 'idle',
+  pushTestCountdown = 0,
   onToggleSound,
   onTogglePopup,
   onRequestPermission,
+  onEnableBackgroundPush,
+  onTestLockScreenPush,
   onTestAlert,
   onOpenNotification,
   onMarkAllRead,
@@ -43,6 +52,9 @@ export default function NotificationsView({
   const reviewCount = notifications.filter((n) => n.kind === 'review').length;
   const updateCount = notifications.filter((n) => n.kind === 'update').length;
   const hasTestAlerts = notifications.some((n) => n.isTest || String(n.id || '').startsWith('test-'));
+  const thisDeviceLinked = Boolean(
+    currentPushEndpoint && pushDevices.some((d) => d.endpoint === currentPushEndpoint)
+  );
 
   return (
     <div className="view-section">
@@ -88,7 +100,7 @@ export default function NotificationsView({
         </div>
       </div>
 
-      {/* Sound & Phone/PC Popup Controls Card */}
+      {/* Sound, Popups & Background Lock-Screen Push Controls */}
       <div className="notif-controls-grid">
         <div className="card notif-control-card">
           <div className="notif-control-left">
@@ -150,6 +162,76 @@ export default function NotificationsView({
                 disabled={permissionStatus === 'unsupported'}
               >
                 Enable Popups
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Real-Time Closed-App / Lock-Screen Web Push Card */}
+        <div className="card notif-control-card notif-control-card-full">
+          <div className="notif-control-left">
+            <div className="notif-control-icon is-emerald">
+              <Radio size={18} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="notif-control-title">
+                Real-Time Lock-Screen &amp; Closed-App Push (W3C Web Push)
+              </div>
+              <div className="notif-control-desc">
+                {pushServerInfo.loading
+                  ? 'Checking background Web Push server readiness...'
+                  : !pushServerInfo.configured
+                    ? 'Add VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT in Vercel Environment Variables to receive real-time popups even when the phone app is completely closed or screen is locked.'
+                    : thisDeviceLinked
+                      ? `Background Push Active ✓ — Android & Desktop OS will wake up instantly on new website inquiries & reviews even when the app is closed (${pushDevices.length} device${pushDevices.length === 1 ? '' : 's'} linked).`
+                      : 'Server ready! Tap "Link This Device" so this phone/PC receives real-time alerts even when closed or locked.'}
+              </div>
+              {pushDevices.length > 0 && (
+                <div className="notif-push-devices-row">
+                  {pushDevices.map((dev) => {
+                    const isCurrent = currentPushEndpoint && dev.endpoint === currentPushEndpoint;
+                    return (
+                      <span
+                        key={dev.key}
+                        className={`notif-device-chip ${isCurrent ? 'is-current' : ''}`}
+                      >
+                        <Smartphone size={11} />
+                        <span>
+                          {dev.label}
+                          {isCurrent ? ' • This Device' : ''}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="notif-control-right notif-push-actions">
+            {pushServerInfo.configured && !thisDeviceLinked && (
+              <button
+                type="button"
+                className="btn btn-lime btn-sm"
+                onClick={onEnableBackgroundPush}
+                disabled={pushSyncState === 'syncing'}
+              >
+                {pushSyncState === 'syncing' ? 'Linking...' : 'Link This Device'}
+              </button>
+            )}
+            {pushServerInfo.configured && (
+              <button
+                type="button"
+                className="btn btn-navy btn-sm"
+                onClick={() => onTestLockScreenPush?.(5)}
+                disabled={pushTestCountdown > 0}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <Clock size={14} />
+                <span>
+                  {pushTestCountdown > 0
+                    ? `Lock Phone Now (${pushTestCountdown}s)...`
+                    : 'Test Lock-Screen Push (5s)'}
+                </span>
               </button>
             )}
           </div>

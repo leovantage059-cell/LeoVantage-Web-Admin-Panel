@@ -801,11 +801,12 @@ export const PROJECTS = [
      ======================================================================== */
   {
     id: 'wakeup-bell',
-    dataVersion: PROJECTS_DATA_VERSION,
+    dataVersion: 3,
     order: 8,
     title: 'WakeUp Bell',
     projectType: 'product',
     badgeText: 'GOOGLE PLAY PRODUCT • ANDROID',
+    cardKindLabel: 'Google Play · Android',
     image: PROJECT_IMAGES['wakeup-bell'],
     coverImage: PROJECT_IMAGES['wakeup-bell'],
     category: 'product mobile productivity',
@@ -817,6 +818,7 @@ export const PROJECTS = [
     featured: false,
     status: 'Published',
     verificationStatus: 'Live on Google Play',
+    testingNotice: '',
     client: 'LeoVantage Web Studio (In-House Product)',
     clientFounder: 'Built In-House by LeoVantage Studio',
     clientPhone: '',
@@ -825,8 +827,8 @@ export const PROJECTS = [
     industry: 'Mobile Productivity & Utility',
     timeline: '4–6 Weeks',
     role: 'Product Design, Native Kotlin Engineering & Play Store Release',
-    platforms: ['Native Android App (API 26–36)', 'Google Play Store'],
-    liveUrl: '',
+    platforms: ['Native Android App (API 26–36)', 'Official Product Website', 'Google Play Store'],
+    liveUrl: 'https://wakeupbell.leovantagewebstudio.com',
     playStoreUrls: [
       {
         label: 'Google Play — WakeUp Bell',
@@ -850,7 +852,7 @@ export const PROJECTS = [
     problem:
       'Heavy sleepers routinely dismiss or snooze standard phone alarms while half-asleep — or force-close the app and lower volume — causing missed mornings and broken routines.',
     solution:
-      'We engineered a native Kotlin & Jetpack Compose alarm (com.wakelock.ai, v1.2.0) enforcing real physical wake-up via registered QR/Barcode scans powered by CameraX + ML Kit, snooze penalties, Accessibility/Overlay/Device Admin anti-cheat guards, and automatic post-alarm morning app handoff.',
+      'We engineered a native Kotlin & Jetpack Compose alarm (com.wakelock.ai, v1.3.2) enforcing real physical wake-up via registered QR/Barcode scans powered by CameraX + ML Kit, snooze penalties, Accessibility/Overlay/Device Admin anti-cheat guards, and automatic post-alarm morning app handoff.',
     challenges: [
       {
         title: 'Preventing Half-Asleep Force-Close Cheating',
@@ -871,11 +873,11 @@ export const PROJECTS = [
       'Gradual Volume Ramp (10s–120s), Custom Ringtone SAF & Vibration Patterns',
       'Anti-Cheat Guards (Accessibility, Overlay, Device Admin & Volume Lock)',
       'Post-Alarm App Launcher with Media Volume Handoff & Deep Links',
-      'Google Play Production Build (v1.2.0)'
+      'Google Play Production Build (v1.3.2)'
     ],
     stats: [
       { label: 'Android Support', value: 'API 26–36' },
-      { label: 'Release Version', value: 'v1.2.0' },
+      { label: 'Release Version', value: 'v1.3.2' },
       { label: 'Stack', value: 'Kotlin + ML Kit' }
     ],
     pricingGuide: {

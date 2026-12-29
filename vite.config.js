@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { processCloudinarySignRequest } from './server/cloudinarySign.js';
+import { processAdminPushRequest } from './server/webPushServer.js';
 
 function readJsonBody(req) {
   return new Promise((resolve) => {
@@ -32,6 +33,22 @@ function cloudinaryDevSignPlugin(mode) {
         const env = { ...process.env, ...loadEnv(mode, process.cwd(), '') };
         const body = req.method === 'POST' ? await readJsonBody(req) : {};
         const result = await processCloudinarySignRequest({
+          method: req.method,
+          headers: req.headers,
+          body,
+          env
+        });
+
+        res.statusCode = result.status;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify(result.payload));
+      });
+
+      server.middlewares.use('/api/push-send', async (req, res) => {
+        const env = { ...process.env, ...loadEnv(mode, process.cwd(), '') };
+        const body = req.method === 'POST' ? await readJsonBody(req) : {};
+        const result = await processAdminPushRequest({
           method: req.method,
           headers: req.headers,
           body,

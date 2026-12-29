@@ -1109,3 +1109,102 @@ export async function clearSyncedTestNotifications() {
     { merge: true }
   );
 }
+
+/* ==========================================================================
+   16. BACKGROUND WEB PUSH DEVICE SUBSCRIPTIONS (VAPID)
+   Stored in /site_settings/admin_push_subscriptions (strictly isAdmin() in rules).
+   ========================================================================== */
+function hashPushEndpoint(endpoint) {
+  const str = String(endpoint || '');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `dev_${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+export function subscribeAdminPushDevices(callback) {
+  const ref = doc(db, 'site_settings', 'admin_push_subscriptions');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        callback([]);
+        return;
+      }
+      const subsMap = snap.data()?.subscriptions || {};
+      const devices = Object.entries(subsMap)
+        .filter(([, item]) => item && item.endpoint)
+        .map(([key, item]) => ({
+          key,
+          endpoint: item.endpoint,
+          label: item.label || 'Admin Device',
+          platform: item.platform || 'web',
+          standalone: Boolean(item.standalone),
+          email: item.email || '',
+          updatedAtMs: Number(item.updatedAtMs) || 0
+        }))
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      callback(devices);
+    },
+    () => callback([])
+  );
+}
+
+export async function saveAdminPushSubscription(subscription, meta = {}) {
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    throw new Error('Invalid push subscription payload.');
+  }
+  const ref = doc(db, 'site_settings', 'admin_push_subscriptions');
+  const key = hashPushEndpoint(subscription.endpoint);
+  const snap = await getDoc(ref);
+  const current = snap.exists() && snap.data()?.subscriptions ? { ...snap.data().subscriptions } : {};
+
+  current[key] = {
+    endpoint: subscription.endpoint,
+    keys: {
+      p256dh: subscription.keys.p256dh,
+      auth: subscription.keys.auth
+    },
+    label: String(meta.label || 'Admin Device').slice(0, 80),
+    platform: String(meta.platform || 'web').slice(0, 30),
+    standalone: Boolean(meta.standalone),
+    email: String(meta.email || '').slice(0, 120),
+    updatedAtMs: Date.now()
+  };
+
+  await setDoc(
+    ref,
+    {
+      subscriptions: current,
+      updatedAtMs: Date.now(),
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+  return key;
+}
+
+export async function removeAdminPushSubscription(endpoint) {
+  if (!endpoint) return;
+  const ref = doc(db, 'site_settings', 'admin_push_subscriptions');
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const current = snap.data()?.subscriptions ? { ...snap.data().subscriptions } : {};
+  const key = hashPushEndpoint(endpoint);
+  if (key in current) {
+    delete current[key];
+    await setDoc(
+      ref,
+      {
+        subscriptions: current,
+        updatedAtMs: Date.now(),
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+  }
+}
